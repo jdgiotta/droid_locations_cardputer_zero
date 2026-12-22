@@ -41,7 +41,7 @@ test:
 
 # Regenerate docs/screenshots from the test renderer.
 shots:
-	SHOTS=$(CURDIR)/docs/screenshots go test -run TestScreenshots ./internal/app
+	SHOTS=$(CURDIR)/docs/screenshots go test -count=1 -run TestScreenshots ./internal/app
 
 # Regenerate the store screenshots (exactly 320x170) from the real renderer.
 store-assets:

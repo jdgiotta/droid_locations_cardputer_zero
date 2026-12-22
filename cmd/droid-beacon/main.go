@@ -22,7 +22,7 @@ import (
 	"droidbeacon/internal/radio"
 )
 
-var version = "0.2.5"
+var version = "0.2.7"
 
 type config struct {
 	radio   string
@@ -213,18 +213,34 @@ func run(cfg config) error {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 
 	canvas := gfx.NewCanvas(gfx.ScreenW, gfx.ScreenH)
-	tick := time.NewTicker(50 * time.Millisecond)
-	defer tick.Stop()
+	frame := func() error {
+		a.Tick()
+		a.Render(canvas)
+		return disp.Present(canvas)
+	}
+	// The frame rate adapts to what is on screen (see App.FrameInterval).
+	// A key press redraws at once, so input feels immediate at the slow rate.
+	timer := time.NewTimer(a.FrameInterval())
+	defer timer.Stop()
 	for !a.Quit {
 		select {
 		case k := <-keys:
 			a.HandleKey(k)
-		case <-tick.C:
-			a.Tick()
-			a.Render(canvas)
-			if err := disp.Present(canvas); err != nil {
+			if a.Quit {
+				break
+			}
+			if err := frame(); err != nil {
 				return err
 			}
+			if !timer.Stop() {
+				<-timer.C
+			}
+			timer.Reset(a.FrameInterval())
+		case <-timer.C:
+			if err := frame(); err != nil {
+				return err
+			}
+			timer.Reset(a.FrameInterval())
 		case <-sig:
 			a.Quit = true
 		}

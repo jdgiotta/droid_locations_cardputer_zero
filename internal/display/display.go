@@ -40,6 +40,7 @@ type FB struct {
 	rOff, gOff, bOff,
 	rLen, gLen, bLen int
 	prev  []byte // last frame written, to flush only changed rows
+	frame []byte // scratch buffer for the next frame, reused every Present
 	first bool
 }
 
@@ -121,9 +122,15 @@ func (d *FB) String() string {
 }
 
 // pixel packs an RGB565 value into the framebuffer's native format.
+// native565 reports whether the framebuffer is RGB565 laid out exactly like
+// the canvas, so pixels can be copied without conversion.
+func (d *FB) native565() bool {
+	return d.bpp == 16 && d.rLen == 5 && d.gLen == 6 && d.bLen == 5 && d.rOff == 11 && d.gOff == 5 && d.bOff == 0
+}
+
 func (d *FB) pixel(p uint16) uint32 {
 	r, g, b := uint32(p>>11&31), uint32(p>>5&63), uint32(p&31)
-	if d.bpp == 16 && d.rLen == 5 && d.gLen == 6 && d.bLen == 5 && d.rOff == 11 && d.gOff == 5 && d.bOff == 0 {
+	if d.native565() {
 		return uint32(p)
 	}
 	r8, g8, b8 := r<<3|r>>2, g<<2|g>>4, b<<3|b>>2
@@ -145,17 +152,35 @@ func (d *FB) dst(cx, cy int) (int, int) {
 
 func (d *FB) Present(c *gfx.Canvas) error {
 	bytesPP := d.bpp / 8
-	frame := make([]byte, d.stride*d.h)
+	if len(d.frame) != d.stride*d.h {
+		d.frame = make([]byte, d.stride*d.h)
+	}
+	frame := d.frame
 	cw, ch := c.W, c.H
-	for cy := 0; cy < ch; cy++ {
-		for cx := 0; cx < cw; cx++ {
-			x, y := d.dst(cx, cy)
-			v := d.pixel(c.Pix[cy*cw+cx])
-			o := y*d.stride + x*bytesPP
-			if bytesPP == 2 {
-				frame[o], frame[o+1] = byte(v), byte(v>>8)
-			} else {
-				frame[o], frame[o+1], frame[o+2], frame[o+3] = byte(v), byte(v>>8), byte(v>>16), byte(v>>24)
+	if d.rot == 0 && d.native565() {
+		// Common case: same layout as the canvas, so copy each row directly.
+		for cy := 0; cy < ch && cy < d.h; cy++ {
+			row := frame[cy*d.stride:]
+			for cx, p := range c.Pix[cy*cw : cy*cw+min(cw, d.w)] {
+				row[2*cx], row[2*cx+1] = byte(p), byte(p>>8)
+			}
+		}
+	} else {
+		native := d.native565()
+		for cy := 0; cy < ch; cy++ {
+			for cx := 0; cx < cw; cx++ {
+				x, y := d.dst(cx, cy)
+				p := c.Pix[cy*cw+cx]
+				v := uint32(p)
+				if !native {
+					v = d.pixel(p)
+				}
+				o := y*d.stride + x*bytesPP
+				if bytesPP == 2 {
+					frame[o], frame[o+1] = byte(v), byte(v>>8)
+				} else {
+					frame[o], frame[o+1], frame[o+2], frame[o+3] = byte(v), byte(v>>8), byte(v>>16), byte(v>>24)
+				}
 			}
 		}
 	}

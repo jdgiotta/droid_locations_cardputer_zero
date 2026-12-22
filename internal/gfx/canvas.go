@@ -1,7 +1,10 @@
 // Package gfx is a tiny RGB565 drawing layer: canvas, 5x7 text and palette.
 package gfx
 
-import "image"
+import (
+	"image"
+	"math"
+)
 
 // Logical screen size. The Cardputer Zero's ST7789V panel is 320x170 when
 // held landscape; the framebuffer backend rotates to match whatever the
@@ -131,6 +134,54 @@ func (c *Canvas) FillCircle(cx, cy, r int, col uint16) {
 	for y := -r; y <= r; y++ {
 		for x := -r; x <= r; x++ {
 			if x*x+y*y <= r*r {
+				c.Px(cx+x, cy+y, col)
+			}
+		}
+	}
+}
+
+// FillTriangle fills the triangle (x0,y0) (x1,y1) (x2,y2).
+func (c *Canvas) FillTriangle(x0, y0, x1, y1, x2, y2 int, col uint16) {
+	minX, maxX := min(x0, x1, x2), max(x0, x1, x2)
+	minY, maxY := min(y0, y1, y2), max(y0, y1, y2)
+	edge := func(ax, ay, bx, by, px, py int) int { return (bx-ax)*(py-ay) - (by-ay)*(px-ax) }
+	area := edge(x0, y0, x1, y1, x2, y2)
+	if area == 0 {
+		c.Line(x0, y0, x1, y1, col)
+		c.Line(x1, y1, x2, y2, col)
+		return
+	}
+	for y := minY; y <= maxY; y++ {
+		for x := minX; x <= maxX; x++ {
+			w0, w1, w2 := edge(x1, y1, x2, y2, x, y), edge(x2, y2, x0, y0, x, y), edge(x0, y0, x1, y1, x, y)
+			if (w0 >= 0 && w1 >= 0 && w2 >= 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0) {
+				c.Px(x, y, col)
+			}
+		}
+	}
+}
+
+// Arc fills the ring sector between radii rInner and rOuter (inclusive) from
+// angle start to end, in degrees measured clockwise from 3 o'clock (screen
+// coordinates, y down), like LovyanGFX's drawArc/fillArc. Angles may be
+// negative or above 360; the sector runs clockwise from start to end.
+func (c *Canvas) Arc(cx, cy, rOuter, rInner int, start, end float64, col uint16) {
+	norm := func(a float64) float64 { return math.Mod(math.Mod(a, 360)+360, 360) }
+	s, e := norm(start), norm(end)
+	in := func(a float64) bool {
+		if s <= e {
+			return a >= s && a <= e
+		}
+		return a >= s || a <= e
+	}
+	ro2, ri2 := rOuter*rOuter, rInner*rInner
+	for y := -rOuter; y <= rOuter; y++ {
+		for x := -rOuter; x <= rOuter; x++ {
+			d2 := x*x + y*y
+			if d2 > ro2 || d2 < ri2 {
+				continue
+			}
+			if in(norm(math.Atan2(float64(y), float64(x)) * 180 / math.Pi)) {
 				c.Px(cx+x, cy+y, col)
 			}
 		}

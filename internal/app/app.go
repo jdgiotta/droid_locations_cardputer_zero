@@ -21,11 +21,26 @@ const (
 )
 
 const (
-	jumpDuration   = 1600 * time.Millisecond
-	splashFrameDur = 130 * time.Millisecond
-	splashFrames   = 8
-	statusLife     = 4 * time.Second
+	jumpDuration = 1600 * time.Millisecond
+	statusLife   = 4 * time.Second
 )
+
+// Redraw intervals. Fast motion (the lightspeed jump, broadcast waves, the
+// hold-to-exit bar) needs ~30 fps; everything else animates slowly and runs at
+// 10 fps to save CPU and SPI traffic. The jump sizes its motion trails from
+// FastFrame.
+const (
+	FastFrame = 33 * time.Millisecond
+	SlowFrame = 100 * time.Millisecond
+)
+
+// FrameInterval is how long the main loop should wait before the next redraw.
+func (a *App) FrameInterval() time.Duration {
+	if a.screen == ScreenJump || a.broadcasting || a.testing || a.exitHolding {
+		return FastFrame
+	}
+	return SlowFrame
+}
 
 // App is the whole UI state machine. It is single-threaded: key presses,
 // ticks and rendering all happen on the main goroutine. The radio's reader

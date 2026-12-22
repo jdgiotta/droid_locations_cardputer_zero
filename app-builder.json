@@ -1,7 +1,7 @@
 {
   "app_name": "Droid Beacon",
   "package_name": "droid-beacon",
-  "version": "0.2.5",
+  "version": "0.2.7",
 
   "store": {
     "summary": "Broadcast theme-park location beacons over Bluetooth to make your droid react",
