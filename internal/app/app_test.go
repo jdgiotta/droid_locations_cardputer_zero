@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -21,11 +22,12 @@ import (
 
 // fakeRadio records calls.
 type fakeRadio struct {
-	adv     [][]byte
-	advOn   bool
-	scanOn  bool
-	scanCB  func(radio.AdvReport)
-	failAdv error
+	adv      [][]byte
+	advOn    bool
+	scanOn   bool
+	scanCB   func(radio.AdvReport)
+	failAdv  error
+	failStop error // returned by StopAdvertising and StopScan while set
 }
 
 func (f *fakeRadio) Name() string { return "fake" }
@@ -39,14 +41,26 @@ func (f *fakeRadio) StartAdvertising(p []byte) error {
 	return nil
 }
 
-func (f *fakeRadio) StopAdvertising() error { f.advOn = false; return nil }
+func (f *fakeRadio) StopAdvertising() error {
+	if f.failStop != nil {
+		return f.failStop
+	}
+	f.advOn = false
+	return nil
+}
 
 func (f *fakeRadio) StartScan(_ bool, cb func(radio.AdvReport)) error {
 	f.scanOn, f.scanCB = true, cb
 	return nil
 }
 
-func (f *fakeRadio) StopScan() error { f.scanOn = false; return nil }
+func (f *fakeRadio) StopScan() error {
+	if f.failStop != nil {
+		return f.failStop
+	}
+	f.scanOn = false
+	return nil
+}
 
 func (f *fakeRadio) Close() error { return nil }
 
@@ -57,6 +71,16 @@ func newTestApp(t *testing.T) (*App, *fakeRadio, *time.Time) {
 	a := NewApp(fr, t.TempDir(), func() time.Time { return clock })
 	a.ScannerEnabled = true // the scanner tests exercise it; it is off by default in the app
 	return a, fr, &clock
+}
+
+// mustGlob is filepath.Glob for tests: a bad pattern fails the test.
+func mustGlob(t *testing.T, pattern string) []string {
+	t.Helper()
+	m, err := filepath.Glob(pattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 func skipIntro(a *App) {
@@ -167,7 +191,7 @@ func TestScanFlow(t *testing.T) {
 	newB := []byte{0x0A, 0x04, 0x0C, 0x02, 0xA6, 0x01}
 	known := []byte{0x0A, 0x04, 0x01, 0x02, 0xA6, 0x01}
 	apple := radio.AdvReport{Time: *clock, RSSI: -60, Data: []byte{0x02, 0x01, 0x06, 0x05, 0xFF, 0x4C, 0x00, 1, 2}}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		fr.scanCB(disneyReport(newB, int8(-70+i*5), *clock))
 	}
 	fr.scanCB(disneyReport(known, -50, *clock))
@@ -219,11 +243,14 @@ func TestScanFlow(t *testing.T) {
 	}
 
 	// CSV log written
-	files, _ := filepath.Glob(filepath.Join(a.logDir, "ble_scan_*.csv"))
+	files := mustGlob(t, filepath.Join(a.logDir, "ble_scan_*.csv"))
 	if len(files) != 1 {
 		t.Fatalf("csv files: %v", files)
 	}
-	b, _ := os.ReadFile(files[0])
+	b, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 	if lines[0] != "ms,addr,addr_type,rssi,company,tag,payload_hex" || len(lines) != 6 {
 		t.Fatalf("csv:\n%s", b)
@@ -257,7 +284,9 @@ func TestShutdownStopsRadio(t *testing.T) {
 	skipIntro(a)
 	a.HandleKey(input.KeyDigit1)
 	a.HandleKey(input.KeyEnter)
-	a.Shutdown()
+	if err := a.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
 	if fr.advOn {
 		t.Error("advertising still on after Shutdown")
 	}
@@ -265,7 +294,7 @@ func TestShutdownStopsRadio(t *testing.T) {
 
 func TestScanLogCapacity(t *testing.T) {
 	l := NewScanLog()
-	for i := 0; i < maxSeen+10; i++ {
+	for i := range maxSeen + 10 {
 		l.Add(radio.AdvReport{Data: []byte{3, 0xFF, byte(i), byte(i >> 8)}})
 	}
 	if len(l.items) != maxSeen || l.Dropped != 10 {
@@ -279,7 +308,9 @@ func TestScreenshots(t *testing.T) {
 	if dir == "" {
 		dir = t.TempDir()
 	}
-	os.MkdirAll(dir, 0o755)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	a, fr, clock := newTestApp(t)
 	c := gfx.NewCanvas(gfx.ScreenW, gfx.ScreenH)
 	shot := func(name string) {
@@ -311,7 +342,7 @@ func TestScreenshots(t *testing.T) {
 	a.HandleKey(input.KeyScan)
 	shot("5-scan-empty")
 	rngReports := 0
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		fr.scanCB(radio.SimReport(newTestRand(i), *clock))
 		rngReports++
 	}
@@ -355,7 +386,7 @@ func TestScanSelectionStaysOnItem(t *testing.T) {
 	a, fr, clock := newTestApp(t)
 	skipIntro(a)
 	a.HandleKey(input.KeyScan)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		fr.scanCB(disneyReport([]byte{0x0A, 0x04, byte(i), 0x02, 0xA6, 0x01}, -60, *clock))
 	}
 	a.Tick()
@@ -403,7 +434,7 @@ func TestScanStartFailureLeavesNoCSV(t *testing.T) {
 	if a.screen != ScreenMenu {
 		t.Error("should stay on the menu")
 	}
-	if files, _ := filepath.Glob(filepath.Join(a.logDir, "*.csv")); len(files) != 0 {
+	if files := mustGlob(t, filepath.Join(a.logDir, "*.csv")); len(files) != 0 {
 		t.Errorf("left empty CSV files: %v", files)
 	}
 }
@@ -420,7 +451,7 @@ func TestScannerDisabledByDefault(t *testing.T) {
 	if a.screen != ScreenMenu || fr.scanOn || a.scanning || a.csv != nil {
 		t.Errorf("s must do nothing when disabled: screen=%v scanOn=%v", a.screen, fr.scanOn)
 	}
-	if files, _ := filepath.Glob(filepath.Join(a.logDir, "*")); len(files) != 0 {
+	if files := mustGlob(t, filepath.Join(a.logDir, "*")); len(files) != 0 {
 		t.Errorf("disabled scanner created files: %v", files)
 	}
 	c := gfx.NewCanvas(gfx.ScreenW, gfx.ScreenH)
@@ -485,5 +516,56 @@ func TestHoldEscFromEveryScreen(t *testing.T) {
 		if !a.Quit {
 			t.Errorf("screen %d: full hold should exit", scr)
 		}
+	}
+}
+
+// A refused stop must not pretend the beacon is off: the state stays
+// "broadcasting", the error shows, and Back stays put until a stop succeeds.
+func TestStopFailureKeepsBroadcasting(t *testing.T) {
+	a, fr, _ := newTestApp(t)
+	skipIntro(a)
+	a.HandleKey(input.KeyEnter) // open beacon 1
+	a.HandleKey(input.KeyEnter) // start
+	fr.failStop = errors.New("controller busy")
+	a.HandleKey(input.KeyBack)
+	if a.screen != ScreenBroadcast || !a.broadcasting || !fr.advOn {
+		t.Fatalf("after failed stop: screen=%v broadcasting=%v advOn=%v", a.screen, a.broadcasting, fr.advOn)
+	}
+	if !strings.Contains(a.status, "could not stop broadcast") {
+		t.Errorf("status = %q", a.status)
+	}
+	if err := a.Shutdown(); err == nil {
+		t.Error("Shutdown must report the failed stop")
+	}
+	fr.failStop = nil
+	a.HandleKey(input.KeyBack)
+	if a.screen != ScreenMenu || a.broadcasting || fr.advOn {
+		t.Fatalf("after retry: screen=%v broadcasting=%v advOn=%v", a.screen, a.broadcasting, fr.advOn)
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+// A scan-log write error is shown once, logging stops, and scanning goes on.
+func TestScanLogWriteErrorShown(t *testing.T) {
+	a, fr, _ := newTestApp(t)
+	skipIntro(a)
+	a.HandleKey(input.KeyScan)
+	if a.csv == nil {
+		t.Fatal("no csv log opened")
+	}
+	a.csv.w = bufio.NewWriterSize(failWriter{}, 16) // the first line overflows the buffer
+	fr.scanCB(radio.AdvReport{Time: a.now(), Data: []byte{0x02, 0x01, 0x06}})
+	a.Tick()
+	if a.csv != nil {
+		t.Error("logging should stop after a write error")
+	}
+	if !strings.Contains(a.status, "log: no space left on device") {
+		t.Errorf("status = %q", a.status)
+	}
+	if !a.scanning || len(a.log.items) != 1 {
+		t.Errorf("scanning should go on: scanning=%v items=%d", a.scanning, len(a.log.items))
 	}
 }

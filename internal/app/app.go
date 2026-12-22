@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"time"
 
 	"droidbeacon/internal/beacon"
@@ -117,11 +118,14 @@ func (a *App) goTo(s Screen) {
 // and the jump.
 func (a *App) SkipSplash() { a.goTo(ScreenMenu) }
 
-// Shutdown stops anything still on the air. Controllers keep advertising after
-// the process exits unless it is switched off, so this must always run.
-func (a *App) Shutdown() {
-	a.stopBroadcast()
-	a.stopScan()
+// Shutdown stops anything still on the air and closes the scan log.
+// Controllers keep advertising after the process exits unless it is switched
+// off, so this must always run. The UI is gone by then, so errors are returned
+// for the caller to report.
+func (a *App) Shutdown() error {
+	err := errors.Join(a.stopBroadcast(), a.stopScan(), a.csv.Close())
+	a.csv = nil
+	return err
 }
 
 // ---------------------------------------------------------------- broadcast
@@ -130,28 +134,37 @@ func (a *App) Shutdown() {
 // may still have been enabled, so make sure nothing is left on the air.
 func (a *App) advertise(adv []byte) error {
 	if err := a.radio.StartAdvertising(adv); err != nil {
-		_ = a.radio.StopAdvertising()
+		_ = a.radio.StopAdvertising() // best-effort cleanup; the start error is what matters
 		return err
 	}
 	return nil
 }
 
 func (a *App) startBroadcast(adv []byte) error {
-	a.stopScan()
+	if err := a.stopScan(); err != nil {
+		return err
+	}
 	return a.advertise(adv)
 }
 
-func (a *App) stopBroadcast() {
+// stopBroadcast switches advertising off. If the controller refuses, the
+// beacon may still be on the air, so the state stays "broadcasting", the error
+// is shown, and the caller should not move on (the user can try again).
+func (a *App) stopBroadcast() error {
 	if a.broadcasting || a.testing {
-		_ = a.radio.StopAdvertising()
+		if err := a.radio.StopAdvertising(); err != nil {
+			a.setStatus("BLE: could not stop broadcast: " + err.Error())
+			return err
+		}
 	}
 	a.broadcasting = false
 	a.testing = false
+	return nil
 }
 
 func (a *App) toggleBroadcast() {
 	if a.broadcasting {
-		a.stopBroadcast()
+		_ = a.stopBroadcast() // on failure the status line already says so
 		return
 	}
 	if err := a.startBroadcast(beacon.Beacons[a.current].Adv); err != nil {
@@ -173,7 +186,9 @@ func (a *App) openBeacon(i int) {
 // ------------------------------------------------------------------ scanner
 
 func (a *App) startScan() error {
-	a.stopBroadcast()
+	if err := a.stopBroadcast(); err != nil {
+		return err
+	}
 	if a.scanning {
 		return nil
 	}
@@ -184,12 +199,30 @@ func (a *App) startScan() error {
 	return nil
 }
 
-func (a *App) stopScan() {
+// stopScan switches scanning off and flushes the log. Like stopBroadcast, a
+// refused stop keeps the state and shows the error.
+func (a *App) stopScan() error {
 	if a.scanning {
-		_ = a.radio.StopScan()
+		if err := a.radio.StopScan(); err != nil {
+			a.setStatus("BLE: could not stop scan: " + err.Error())
+			return err
+		}
 	}
 	a.scanning = false
-	a.csv.Flush()
+	a.logErr(a.csv.Flush())
+	return nil
+}
+
+// logErr handles a scan-log write error: it is shown once and logging stops
+// for this session (the list on screen keeps working), so a full or removed
+// SD card does not silently drop captures.
+func (a *App) logErr(err error) {
+	if err == nil || a.csv == nil {
+		return
+	}
+	a.setStatus("log: " + err.Error() + " (logging stopped)")
+	_ = a.csv.Close() // already failing; the first error is the one shown
+	a.csv = nil
 }
 
 // onReport runs on the radio goroutine.
@@ -219,13 +252,13 @@ func (a *App) openScan() {
 }
 
 func (a *App) drainReports() {
-	for n := 0; n < 256; n++ {
+	for range 256 {
 		select {
 		case r := <-a.reports:
 			if !a.scanning {
 				continue
 			}
-			a.csv.Write(r)
+			a.logErr(a.csv.Write(r))
 			a.log.Add(r)
 		default:
 			return
@@ -285,6 +318,7 @@ func (a *App) HandleKey(k input.Key) {
 	case input.KeyQuit:
 		a.Quit = true
 		return
+	default: // every other key is handled per screen below
 	}
 
 	switch a.screen {
@@ -313,7 +347,9 @@ func (a *App) HandleKey(k input.Key) {
 		case input.KeyEnter:
 			a.toggleBroadcast()
 		case input.KeyBack:
-			a.stopBroadcast()
+			if a.stopBroadcast() != nil {
+				return // still on the air: stay here so the user can retry
+			}
 			a.goTo(ScreenMenu)
 		case input.KeyLeft, input.KeyUp:
 			if a.current > 0 && !a.broadcasting {
@@ -325,6 +361,7 @@ func (a *App) HandleKey(k input.Key) {
 				a.current++
 				a.cursor = a.current
 			}
+		default: // other keys do nothing on this screen
 		}
 
 	case ScreenScan:
@@ -343,8 +380,10 @@ func (a *App) HandleKey(k input.Key) {
 			a.filter = (a.filter + 1) % filterCount
 			a.selPos, a.selSeen = 0, nil
 		case input.KeyActive:
+			if a.stopScan() != nil {
+				return
+			}
 			a.active = !a.active
-			a.stopScan()
 			if err := a.startScan(); err != nil {
 				a.setStatus("BLE: " + err.Error())
 			}
@@ -357,17 +396,24 @@ func (a *App) HandleKey(k input.Key) {
 				a.goTo(ScreenDetail)
 			}
 		case input.KeyBack:
-			a.stopScan()
-			a.csv.Close()
+			if a.stopScan() != nil {
+				return
+			}
+			if err := a.csv.Close(); err != nil {
+				a.setStatus("log: " + err.Error())
+			}
 			a.csv = nil
 			a.goTo(ScreenMenu)
+		default: // other keys do nothing on this screen
 		}
 
 	case ScreenDetail:
 		switch k {
 		case input.KeyTest:
 			if a.testing {
-				a.stopBroadcast()
+				if a.stopBroadcast() != nil {
+					return
+				}
 				if err := a.startScan(); err != nil {
 					a.setStatus("BLE: " + err.Error())
 				}
@@ -378,7 +424,9 @@ func (a *App) HandleKey(k input.Key) {
 				a.setStatus("test-broadcast: Disney 0x0183 only")
 				return
 			}
-			a.stopScan()
+			if a.stopScan() != nil {
+				return
+			}
 			if err := a.advertise(p); err != nil {
 				msg := "BLE: " + err.Error()
 				if serr := a.startScan(); serr != nil {
@@ -390,12 +438,15 @@ func (a *App) HandleKey(k input.Key) {
 			a.testing = true
 		case input.KeyBack:
 			if a.testing {
-				a.stopBroadcast()
+				if a.stopBroadcast() != nil {
+					return
+				}
 				if err := a.startScan(); err != nil {
 					a.setStatus("BLE: " + err.Error())
 				}
 			}
 			a.goTo(ScreenScan)
+		default: // other keys do nothing on this screen
 		}
 	}
 	a.clampSel()
@@ -410,7 +461,7 @@ func (a *App) Tick() {
 	a.drainReports()
 	a.clampSel()
 	if a.csv != nil && now.Sub(a.lastFlush) > 2*time.Second {
-		a.csv.Flush()
+		a.logErr(a.csv.Flush())
 		a.lastFlush = now
 	}
 	if a.status != "" && now.Sub(a.statusAt) > statusLife {

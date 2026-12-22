@@ -36,7 +36,7 @@ const (
 	// the hold has reached ExitWarnAfter, or it was let go before ExitAfter.
 	KeyExitWarn
 	KeyExitCancel
-	KeyDigit1   // KeyDigit1..KeyDigit1+8 are the number keys 1-9
+	KeyDigit1   // KeyDigit1...KeyDigit1+8 are the number keys 1-9
 	keyDigitEnd = KeyDigit1 + 9
 )
 
@@ -61,7 +61,7 @@ const (
 )
 
 // DefaultKeymap maps Linux key codes to app keys. The arrow keys work as-is;
-// ; . , / are also accepted as up/down/left/right to match the original
+// ';', '.', ',', and '/' are also accepted as up/down/left/right to match the original
 // Cardputer layout. Override with -keymap (see ParseKeymap).
 func DefaultKeymap() map[uint16]Key {
 	m := map[uint16]Key{
@@ -72,7 +72,7 @@ func DefaultKeymap() map[uint16]Key {
 		kQ: KeyQuit,
 		kS: KeyScan, kF: KeyFilter, kA: KeyActive, kC: KeyClear, kB: KeyTest,
 	}
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		m[uint16(k1+i)] = KeyDigit1 + Key(i)
 	}
 	return m
@@ -126,7 +126,7 @@ func FindKeyboard() (string, error) {
 			return p, nil
 		}
 	}
-	names, _ := filepath.Glob("/sys/class/input/event*/device/name")
+	names, _ := filepath.Glob("/sys/class/input/event*/device/name") // Glob only fails on a malformed pattern
 	for _, n := range names {
 		b, err := os.ReadFile(n)
 		if err != nil {
@@ -154,7 +154,7 @@ func OpenEvdev(path string, grab bool) (*Evdev, error) {
 	}
 	if grab {
 		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), evIocGrab, 1); e != 0 {
-			f.Close()
+			_ = f.Close() // cleanup on a path that already failed; the original error is returned
 			return nil, fmt.Errorf("EVIOCGRAB %s: %w", path, e)
 		}
 	}
@@ -315,14 +315,16 @@ func OpenStdin() *Stdin {
 		t.Lflag &^= syscall.ICANON | syscall.ECHO
 		t.Cc[syscall.VMIN] = 1
 		t.Cc[syscall.VTIME] = 0
-		syscall.Syscall(syscall.SYS_IOCTL, 0, syscall.TCSETS, uintptr(unsafe.Pointer(&t)))
+		// Best effort: if raw mode cannot be set, keys still arrive after Enter.
+		_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, 0, syscall.TCSETS, uintptr(unsafe.Pointer(&t)))
 	}
 	return s
 }
 
 func (s *Stdin) Close() {
 	if s.saved != nil {
-		syscall.Syscall(syscall.SYS_IOCTL, 0, syscall.TCSETS, uintptr(unsafe.Pointer(s.saved)))
+		// Best effort at exit; `reset` fixes the terminal if this ever fails.
+		_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, 0, syscall.TCSETS, uintptr(unsafe.Pointer(s.saved)))
 	}
 }
 
@@ -334,7 +336,7 @@ type stdinDecoder struct {
 }
 
 // feed decodes one read() chunk. A lone Esc that is the whole chunk is
-// KeyBack; an Esc (or Esc-[ prefix) at the end of a longer chunk is held
+// KeyBack; an Esc (or Esc+'[' prefix) at the end of a longer chunk is held
 // until the next read decides whether it starts a sequence.
 func (d *stdinDecoder) feed(b []byte) []Key {
 	data := append(d.pend, b...)

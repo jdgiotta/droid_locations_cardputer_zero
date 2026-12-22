@@ -14,7 +14,7 @@ const (
 	ScreenH = 170
 )
 
-// RGB565 helpers and the palette used by the UI.
+// RGB RGB565 helpers and the palette used by the UI.
 func RGB(r, g, b uint8) uint16 {
 	return uint16(r>>3)<<11 | uint16(g>>2)<<5 | uint16(b>>3)
 }
@@ -198,9 +198,9 @@ func (c *Canvas) Text(x, y int, s string, scale int, col uint16) int {
 			ch = '?'
 		}
 		g := &font5x7[ch-0x20]
-		for cx := 0; cx < 5; cx++ {
+		for cx := range 5 {
 			bits := g[cx]
-			for cy := 0; cy < 8; cy++ {
+			for cy := range 8 {
 				if bits&(1<<cy) != 0 {
 					c.FillRect(x+cx*scale, y+cy*scale, scale, scale, col)
 				}

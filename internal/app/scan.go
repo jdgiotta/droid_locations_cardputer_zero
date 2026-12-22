@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -147,33 +148,40 @@ func openCSVLog(dir string, start time.Time) (*csvLog, error) {
 			return nil, err
 		}
 		l := &csvLog{f: f, w: bufio.NewWriter(f), start: start, path: path}
-		fmt.Fprintln(l.w, "ms,addr,addr_type,rssi,company,tag,payload_hex")
+		if _, err := fmt.Fprintln(l.w, "ms,addr,addr_type,rssi,company,tag,payload_hex"); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
 		return l, nil
 	}
 	return nil, fmt.Errorf("no free ble_scan_NNN.csv name in %s", dir)
 }
 
-func (l *csvLog) Write(r radio.AdvReport) {
+// Write appends one report. Errors from the buffered writer are sticky, so
+// the first one also comes back from every later Write, Flush and Close.
+func (l *csvLog) Write(r radio.AdvReport) error {
 	if l == nil {
-		return
+		return nil
 	}
 	company, tag := "", beacon.TagOther
 	if c, mfg, has := beacon.FindMfg(r.Data); has {
 		company, tag = beacon.Hex4(c), beacon.Classify(c, mfg)
 	}
-	fmt.Fprintf(l.w, "%d,%s,%d,%d,%s,%s,%s\n",
+	_, err := fmt.Fprintf(l.w, "%d,%s,%d,%d,%s,%s,%s\n",
 		r.Time.Sub(l.start).Milliseconds(), fmtAddr(r.Addr), r.AddrType, r.RSSI, company, tag, hexBytes(r.Data))
+	return err
 }
 
-func (l *csvLog) Flush() {
-	if l != nil {
-		l.w.Flush()
+func (l *csvLog) Flush() error {
+	if l == nil {
+		return nil
 	}
+	return l.w.Flush()
 }
 
-func (l *csvLog) Close() {
-	if l != nil {
-		l.w.Flush()
-		l.f.Close()
+func (l *csvLog) Close() error {
+	if l == nil {
+		return nil
 	}
+	return errors.Join(l.w.Flush(), l.f.Close())
 }

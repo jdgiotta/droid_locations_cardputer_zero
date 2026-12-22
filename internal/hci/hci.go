@@ -109,7 +109,7 @@ type Conn struct {
 // and binds HCI_CHANNEL_USER, which gives this process exclusive control: the
 // kernel and bluetoothd send no commands while the socket is open, so every
 // Command Complete we read is ours. Closing the socket hands the controller
-// back (bluetoothd powers it up again). Otherwise it uses the shared raw
+// back (bluetoothd powers it up again). Otherwise, it uses the shared raw
 // channel, where completions for other senders' commands are also delivered.
 // Both need CAP_NET_RAW and CAP_NET_ADMIN.
 func Open(dev int, user bool) (*Conn, error) {
@@ -135,9 +135,9 @@ func Open(dev int, user bool) (*Conn, error) {
 	if user {
 		// The user channel only binds to a controller that is down. bluetoothd
 		// can power it back up between our ioctl and bind, so retry briefly.
-		for try := 0; try < 5; try++ {
+		for range 5 {
 			_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), hciDevDownIoctl, uintptr(dev))
-			if e = bind(); e != syscall.EBUSY && e != syscall.EALREADY {
+			if e = bind(); !errors.Is(e, syscall.EBUSY) && !errors.Is(e, syscall.EALREADY) {
 				break
 			}
 			time.Sleep(200 * time.Millisecond)
@@ -146,7 +146,7 @@ func Open(dev int, user bool) (*Conn, error) {
 		e = bind()
 	}
 	if e != 0 {
-		syscall.Close(fd)
+		_ = syscall.Close(fd) // cleanup on a path that already failed; the original error is returned
 		hint := "is hci" + fmt.Sprint(dev) + " present? (hciconfig / bluetoothctl list)"
 		if user {
 			hint = "could not take the controller for exclusive use; is another program using it?"
@@ -161,19 +161,19 @@ func Open(dev int, user bool) (*Conn, error) {
 		binary.LittleEndian.PutUint32(flt[8:], 1<<(evLEMeta-32))
 		if _, _, e := syscall.Syscall6(syscall.SYS_SETSOCKOPT, uintptr(fd), solHCI, hciFilterOpt,
 			uintptr(unsafe.Pointer(&flt[0])), uintptr(len(flt)), 0); e != 0 {
-			syscall.Close(fd)
+			_ = syscall.Close(fd) // cleanup on a path that already failed; the original error is returned
 			return nil, fmt.Errorf("set HCI filter: %w", e)
 		}
 	}
 	if err := syscall.SetNonblock(fd, true); err != nil {
-		syscall.Close(fd)
+		_ = syscall.Close(fd) // cleanup on a path that already failed; the original error is returned
 		return nil, err
 	}
 	h := &Conn{f: os.NewFile(uintptr(fd), "hci"), user: user, resp: make(chan hciResp, 16), done: make(chan struct{})}
 	go h.readLoop()
 	if user {
 		if err := h.initUser(); err != nil {
-			h.Close()
+			_ = h.Close() // cleanup on a path that already failed; the original error is returned
 			return nil, err
 		}
 	}
@@ -264,7 +264,7 @@ func parseAdvReports(p []byte, now time.Time) []AdvReport {
 	n := int(p[0])
 	p = p[1:]
 	var out []AdvReport
-	for i := 0; i < n; i++ {
+	for range n {
 		if len(p) < 9 {
 			break
 		}

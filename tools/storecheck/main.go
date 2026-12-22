@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -56,16 +57,20 @@ type checker struct {
 	fails int
 }
 
+// printf writes one report line. A failed write to the terminal has nowhere
+// better to be reported, and the exit status still carries the result.
+func (c *checker) printf(format string, a ...any) { _, _ = fmt.Fprintf(c.out, format, a...) }
+
 func (c *checker) check(ok bool, rule, detail string) {
 	if ok {
-		fmt.Fprintf(c.out, "ok    %s\n", rule)
+		c.printf("ok    %s\n", rule)
 		return
 	}
 	c.fails++
-	fmt.Fprintf(c.out, "FAIL  %s: %s\n", rule, detail)
+	c.printf("FAIL  %s: %s\n", rule, detail)
 }
 
-func (c *checker) warn(rule, detail string) { fmt.Fprintf(c.out, "warn  %s: %s\n", rule, detail) }
+func (c *checker) warn(rule, detail string) { c.printf("warn  %s: %s\n", rule, detail) }
 
 func placeholder(s string) bool { return strings.Contains(s, "CHANGE-ME") }
 
@@ -173,12 +178,7 @@ func (c *checker) deb(m manifest, path string) {
 }
 
 func contains(l []string, s string) bool {
-	for _, v := range l {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(l, s)
 }
 
 func loadPNG(path string) (image.Image, error) {
@@ -186,7 +186,7 @@ func loadPNG(path string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read-only: a close error cannot lose data
 	img, kind, err := image.Decode(f)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)

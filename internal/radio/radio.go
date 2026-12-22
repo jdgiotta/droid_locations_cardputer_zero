@@ -13,12 +13,12 @@ import (
 	"time"
 )
 
-// Radio is the BLE side of the app: one non-connectable advertiser and one
-// scanner. Most controllers cannot do both at once, so the app only ever runs
-// one of them at a time.
 // AdvReport is one received LE advertising report.
 type AdvReport = hci.AdvReport
 
+// Radio is the BLE side of the app: one non-connectable advertiser and one
+// scanner. Most controllers cannot do both at once, so the app only ever runs
+// one of them at a time.
 type Radio interface {
 	StartAdvertising(adv []byte) error
 	StopAdvertising() error

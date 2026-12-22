@@ -22,7 +22,7 @@ import (
 	"droidbeacon/internal/radio"
 )
 
-var version = "0.2.7"
+var version = "0.2.8"
 
 type config struct {
 	radio   string
@@ -93,6 +93,14 @@ func fatal(err error) {
 	os.Exit(1)
 }
 
+// closeOrWarn closes c at exit and reports a failure on stderr, the only
+// place left to report it once the UI is gone.
+func closeOrWarn(what string, c interface{ Close() error }) {
+	if err := c.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "droid-beacon: closing %s: %v\n", what, err)
+	}
+}
+
 func probeKeys(cfg config) error {
 	path := cfg.kbd
 	if path == "" {
@@ -105,7 +113,7 @@ func probeKeys(cfg config) error {
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer closeOrWarn("keyboard", r)
 	fmt.Printf("reading %s - press keys (Ctrl-C to quit)\n", path)
 	for {
 		code, val, err := r.Next()
@@ -146,7 +154,7 @@ func run(cfg config) error {
 	default:
 		return fmt.Errorf("unknown -radio %q", cfg.radio)
 	}
-	defer rd.Close()
+	defer closeOrWarn("radio", rd) // also switches advertising off
 
 	// Display.
 	var disp display.Display
@@ -172,7 +180,7 @@ func run(cfg config) error {
 	default:
 		return fmt.Errorf("unknown -display %q", cfg.display)
 	}
-	defer disp.Close()
+	defer closeOrWarn("display", disp)
 
 	// Keys.
 	keys := make(chan input.Key, 32)
@@ -193,7 +201,7 @@ func run(cfg config) error {
 		if err != nil {
 			return err
 		}
-		defer r.Close()
+		defer closeOrWarn("keyboard", r)
 		go input.PumpEvdev(r, km, keys)
 	} else {
 		s := input.OpenStdin()
@@ -207,7 +215,11 @@ func run(cfg config) error {
 	if cfg.noSplsh {
 		a.SkipSplash()
 	}
-	defer a.Shutdown()
+	defer func() {
+		if err := a.Shutdown(); err != nil {
+			fmt.Fprintln(os.Stderr, "droid-beacon: shutdown:", err)
+		}
+	}()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)

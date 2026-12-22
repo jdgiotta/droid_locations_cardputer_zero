@@ -65,7 +65,7 @@ func (a *App) drawExitBar(c *gfx.Canvas) {
 	c.FillRect(0, headerH, int(f*gfx.ScreenW), 3, colWhite)
 }
 
-// Colours of the title bar, menu and footer, matching the Cardputer ADV version.
+// Colors of the title bar, menu and footer, matching the Cardputer ADV version.
 var (
 	colTitle     = gfx.RGB(255, 225, 0)   // header title
 	colTitleInfo = gfx.RGB(255, 190, 90)  // header right-hand text, selected badge
@@ -130,7 +130,7 @@ func keyHints(c *gfx.Canvas, pairs ...string) {
 }
 
 // star is one point of the hyperspace starfield: a fixed direction from the
-// centre and a phase that offsets it along its path.
+// center and a phase that offsets it along its path.
 type star struct{ cos, sin, phase float64 }
 
 const starCount = 80
@@ -163,7 +163,7 @@ func drawLightspeed(c *gfx.Canvas, u float64) {
 		p := math.Mod(st.phase+travel(u), 1)
 		head := starRadius(p)
 		tail := head - (1.5 + warp*90*p)
-		if prev := p - step; prev >= 0 { // no trail back across a wrap to the centre
+		if prev := p - step; prev >= 0 { // no trail back across a wrap to the center
 			tail = math.Min(tail, starRadius(prev))
 		}
 		if tail < 3 {
@@ -349,7 +349,7 @@ func (a *App) drawBroadcast(c *gfx.Canvas) {
 	}
 }
 
-// dimRGB scales an RGB colour by level/255 (clamped), for fading waves.
+// dimRGB scales an RGB color by level/255 (clamped), for fading waves.
 func dimRGB(r, g, b uint8, level int) uint16 {
 	level = max(0, min(255, level))
 	sc := func(v uint8) uint8 { return uint8(int(v) * level / 255) }
@@ -366,7 +366,7 @@ func triangle64(step int64) int {
 }
 
 // drawDish draws a satellite dish aimed up-right, ported from the Cardputer
-// ADV version and scaled ~4/3 for the larger screen. (cx, cy) is the centre
+// ADV version and scaled ~4/3 for the larger screen. (cx, cy) is the center
 // of the bowl's curvature; green waves radiate from the feed horn only while
 // broadcasting.
 func drawDish(c *gfx.Canvas, cx, cy int, on bool, t time.Duration) {
@@ -414,7 +414,7 @@ func drawDish(c *gfx.Canvas, cx, cy int, on bool, t time.Duration) {
 	// radiating waves
 	const waves, rMin, rMax = 3, 8, 40
 	const span = rMax - rMin
-	for k := 0; k < waves; k++ {
+	for k := range waves {
 		r := rMin + int((ms/30+int64(k*span/waves))%span)
 		level := 255 - (r-rMin)*220/span
 		c.Arc(feedX, feedY, r, r-2, aim-35, aim+35, dimRGB(0, 255, 80, level))
@@ -533,10 +533,7 @@ func hexSpaced(b []byte) string {
 func wrapHex(b []byte, per int) []string {
 	var out []string
 	for i := 0; i < len(b); i += per {
-		j := i + per
-		if j > len(b) {
-			j = len(b)
-		}
+		j := min(i+per, len(b))
 		out = append(out, hexSpaced(b[i:j]))
 	}
 	return out

@@ -66,7 +66,7 @@ func OpenFB(path string, rotate int) (*FB, error) {
 	}
 	var v [40]uint32 // struct fb_var_screeninfo (160 bytes)
 	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), fbiogetVscreeninfo, uintptr(unsafe.Pointer(&v[0]))); e != 0 {
-		f.Close()
+		_ = f.Close() // cleanup on a path that already failed; the original error is returned
 		return nil, fmt.Errorf("FBIOGET_VSCREENINFO: %w", e)
 	}
 	d := &FB{f: f, first: true,
@@ -89,7 +89,7 @@ func OpenFB(path string, rotate int) (*FB, error) {
 		}
 	}
 	if d.bpp != 16 && d.bpp != 32 {
-		f.Close()
+		_ = f.Close() // cleanup on a path that already failed; the original error is returned
 		return nil, fmt.Errorf("framebuffer %s is %d bpp; only 16 and 32 are supported", path, d.bpp)
 	}
 	if virtH < d.h {
@@ -97,7 +97,7 @@ func OpenFB(path string, rotate int) (*FB, error) {
 	}
 	d.mem, err = syscall.Mmap(int(f.Fd()), 0, d.stride*virtH, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	if err != nil {
-		f.Close()
+		_ = f.Close() // cleanup on a path that already failed; the original error is returned
 		return nil, fmt.Errorf("mmap framebuffer: %w", err)
 	}
 	d.prev = make([]byte, d.stride*d.h)
@@ -111,7 +111,7 @@ func OpenFB(path string, rotate int) (*FB, error) {
 		d.rot = 0
 	}
 	if d.rot%180 == 0 && (d.w < gfx.ScreenW || d.h < gfx.ScreenH) || d.rot%180 == 90 && (d.w < gfx.ScreenH || d.h < gfx.ScreenW) {
-		d.Close()
+		_ = d.Close() // cleanup on a path that already failed; the original error is returned
 		return nil, fmt.Errorf("framebuffer is %dx%d, too small for the %dx%d UI at rotation %d", d.w, d.h, gfx.ScreenW, gfx.ScreenH, d.rot)
 	}
 	return d, nil
@@ -167,8 +167,8 @@ func (d *FB) Present(c *gfx.Canvas) error {
 		}
 	} else {
 		native := d.native565()
-		for cy := 0; cy < ch; cy++ {
-			for cx := 0; cx < cw; cx++ {
+		for cy := range ch {
+			for cx := range cw {
 				x, y := d.dst(cx, cy)
 				p := c.Pix[cy*cw+cx]
 				v := uint32(p)
@@ -203,7 +203,7 @@ func (d *FB) Close() error {
 		for i := range d.mem {
 			d.mem[i] = 0 // leave a black screen for the launcher
 		}
-		_ = syscall.Munmap(d.mem)
+		_ = syscall.Munmap(d.mem) // only fails on a bad mapping; the fd close below still runs
 		d.mem = nil
 	}
 	return d.f.Close()
@@ -243,7 +243,7 @@ func SavePNG(path string, c *gfx.Canvas, scale int) error {
 		return err
 	}
 	if err := png.Encode(f, c.Image(scale)); err != nil {
-		f.Close()
+		_ = f.Close() // cleanup on a path that already failed; the original error is returned
 		return err
 	}
 	if err := f.Close(); err != nil {

@@ -20,7 +20,7 @@ Based on "CardputerZero Application Development Guidelines" (PDF, saved
 
 The package name and share code cannot be changed after the first publish.
 
-## Judgement calls
+## Judgment calls
 
 - **network: false.** The app uses Bluetooth advertising only and never opens an
   IP connection. The guidelines do not say whether Bluetooth counts.
@@ -30,7 +30,7 @@ The package name and share code cannot be changed after the first publish.
 - **No root.** The app runs as the desktop user. The package's post-install step
   grants the binary `cap_net_raw` and `cap_net_admin`, because sending the exact
   beacon payload needs a raw Bluetooth socket. That is not root, but it is
-  elevated access, so say so in the submission.
+  elevated access, so say in the submission.
 - **Fonts.** The app draws its own bitmap font: 14 px tall for lists and status,
   7 px for footers, hex and captions. The small size is below the recommended
   12 px. The guidelines word this as a recommendation, not a requirement.

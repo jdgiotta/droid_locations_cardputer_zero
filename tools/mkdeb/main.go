@@ -119,7 +119,7 @@ Description: Galaxy's Edge BLE beacon broadcaster and scanner
 	// data.tar.gz
 	var data bytes.Buffer
 	{
-		gz, _ := gzip.NewWriterLevel(&data, gzip.BestCompression)
+		gz, _ := gzip.NewWriterLevel(&data, gzip.BestCompression) // only fails for an invalid level
 		tw := tar.NewWriter(gz)
 		mt := time.Unix(0, 0)
 		seen := map[string]bool{}
@@ -159,7 +159,7 @@ Description: Galaxy's Edge BLE beacon broadcaster and scanner
 	// control.tar.gz
 	var ctl bytes.Buffer
 	{
-		gz, _ := gzip.NewWriterLevel(&ctl, gzip.BestCompression)
+		gz, _ := gzip.NewWriterLevel(&ctl, gzip.BestCompression) // only fails for an invalid level
 		tw := tar.NewWriter(gz)
 		mt := time.Unix(0, 0)
 		for _, f := range []struct {
