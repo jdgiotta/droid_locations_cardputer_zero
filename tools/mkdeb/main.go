@@ -53,7 +53,7 @@ func main() {
 	version := flag.String("version", "", "package version")
 	out := flag.String("out", "", "output .deb path")
 	execArgs := flag.String("exec-args", "", "extra arguments for the Exec= line, e.g. \"-rotate 90\"")
-	icon := flag.String("icon", "", "icon PNG (default: the embedded dome icon)")
+	icon := flag.String("icon", "", "icon PNG (default: the embedded launcher icon)")
 	arch := flag.String("arch", "arm64", "Debian architecture")
 	maint := flag.String("maintainer", "droid-beacon <noreply@localhost>", "maintainer field")
 	flag.Parse()

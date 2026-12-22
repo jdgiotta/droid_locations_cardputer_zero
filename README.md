@@ -114,10 +114,12 @@ If a key does not behave, run `./droid-beacon -probe-keys` and remap with
 
 ## Icon
 
-The launcher icon is an original design (a copper dome bot with a visor and a
-signal-broadcasting antenna). The 100 px version is embedded in the package;
+The launcher icon is an original design: a round badge split by a tilted line,
+with a round-eyed copper dome bot on the left and a satellite dish
+sending signal arcs on the right. The 100 px version is embedded in the package;
 `assets/icon/` has the 256, 100 and 80 px PNGs and `draw.py`, the script that
-draws them. `make deb` packages `assets/icon/icon-100.png`. To use your own
+draws them (`python3 draw.py --square` draws the square store icon, copied to
+`assets/images/icon.png`). `make deb` packages `assets/icon/icon-100.png`. To use your own
 artwork, replace that file or run `go run ./tools/mkdeb -icon your.png ...`
 (without `-icon`, mkdeb falls back to its embedded copy, `tools/mkdeb/icon.png`).
 
