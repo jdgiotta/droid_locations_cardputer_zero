@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Droid Beacon
+Exec=/usr/bin/droid-beacon
+Icon=droid-beacon

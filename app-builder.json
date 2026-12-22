@@ -1,0 +1,31 @@
+{
+  "app_name": "Droid Beacon",
+  "package_name": "droid-beacon",
+  "version": "0.2.5",
+
+  "store": {
+    "summary": "Broadcast theme-park location beacons over Bluetooth to make your droid react",
+    "description": "Droid Beacon broadcasts the Bluetooth LE location beacons that custom-built droids listen for, so your droid can react to them at home. Pick a location, press OK to start or stop broadcasting, and see how many times you have started each one. Broadcasting stops as soon as you leave the screen or close the app. Unofficial fan project; not affiliated with or endorsed by Disney or Lucasfilm.",
+    "icon": "assets/images/icon.png",
+    "screenshots": [
+      "assets/images/screenshot01.png",
+      "assets/images/screenshot02.png",
+      "assets/images/screenshot03.png",
+      "assets/images/screenshot04.png"
+    ],
+    "categories": ["Radio & Comms"],
+    "permissions": {
+      "camera": false,
+      "microphone": false,
+      "imu": false,
+      "network": false,
+      "additional_hardware": false,
+      "background_service": false,
+      "external_display": false
+    },
+    "author": { "display_name": "John D Giotta" },
+    "source_repo": "https://github.com/jdgiotta/droid_locations_cardputer_zero",
+    "license": "MIT",
+    "share_code": "DRBC"
+  }
+}
