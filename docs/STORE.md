@@ -31,6 +31,10 @@ The package name and share code cannot be changed after the first publish.
   grants the binary `cap_net_raw` and `cap_net_admin`, because sending the exact
   beacon payload needs a raw Bluetooth socket. That is not root, but it is
   elevated access, so say in the submission.
+- **Takes over Bluetooth while running.** By default the app takes exclusive
+  control of the Bluetooth controller (HCI user channel), so other Bluetooth use
+  on the device stops until the app exits; `bluetoothd` gets it back afterwards.
+  Mention this in the submission too.
 - **Fonts.** The app draws its own bitmap font: 14 px tall for lists and status,
   7 px for footers, hex and captions. The small size is below the recommended
   12 px. The guidelines word this as a recommendation, not a requirement.

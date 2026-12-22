@@ -19,7 +19,7 @@ make install        # uses DEV_HOST/DEV_USER from local.mk; see README
 For a manual run without the launcher: `make arm64`, scp `droid-beacon`, then
 `sudo setcap cap_net_raw,cap_net_admin+eip ./droid-beacon`. Prefer the launcher:
 a hand-started copy competes with it for the screen and keys.
-Or build on the device: `sudo apt install golang` (Go 1.22+ needed; if apt's is
+Or build on the device: `sudo apt install golang` (Go 1.26+ needed; if apt's is
 older, install from go.dev) then `go build -o droid-beacon ./cmd/droid-beacon`
 
 ## 2. Check the three hardware interfaces
@@ -69,8 +69,8 @@ broadcasting or scanning. When the app exits the controller is handed back and
 stays off, run `bluetoothctl power on`.
 
 If the exclusive channel cannot be opened, the app falls back to the shared raw
-channel and prints a warning. The status line shows which one is in use:
-`hci0 (exclusive)` or `hci0 (shared)`. In shared mode, `bluetoothd` and the
+channel and prints a warning. The bottom-left corner of the title screen shows
+which one is in use: `hci0 (exclusive)` or `hci0 (shared)`. In shared mode, `bluetoothd` and the
 kernel's own scanning can interfere. Symptoms: `status 0x0C (command
 disallowed)`, or "Listening..." with nothing arriving, because a completion for
 another sender's command can be mistaken for the app's.
@@ -100,8 +100,9 @@ permissions as broadcasting, and the controller must not be busy advertising.
 ## 6. Sanity run without hardware
 
 ```
-go run ./cmd/droid-beacon -display png -radio sim -input stdin
+go run ./cmd/droid-beacon -display png -radio sim -input stdin -enable-scanner
 ```
-`k`/`j` or arrows move, Enter selects, `s` scans simulated traffic, Esc backs out,
+Frames go to `/tmp/droid-beacon/latest.png`. `k`/`j` or arrows move, Enter
+selects, `s` scans simulated traffic (needs `-enable-scanner`), Esc backs out,
 `q` quits. (A terminal sends no key releases, so hold-Esc-to-exit and its warning
 bar only work on the device keyboard.)

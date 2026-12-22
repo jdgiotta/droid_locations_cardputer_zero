@@ -27,8 +27,9 @@ The usual route is BlueZ's D-Bus `LEAdvertisingManager1`, but there is no
 D-Bus client in the Go standard library, and BlueZ's API constrains advertising
 payloads (it builds the Flags and may rewrite data). Speaking HCI directly lets
 the app send the exact 13-byte payload from the table, as the other ports do.
-The cost is that it needs capabilities and can conflict with `bluetoothd` (see
-SETUP.md section 5). A D-Bus backend could be added behind the same `Radio`
+The cost is that it needs capabilities, and in the default exclusive mode it
+takes the controller away from `bluetoothd`, so nothing else on the device can
+use Bluetooth while the app runs (see SETUP.md section 5). A D-Bus backend could be added behind the same `Radio`
 interface if raw HCI proves troublesome on the device.
 
 ## Radio sequence (internal/hci, internal/radio)
@@ -54,10 +55,12 @@ can be taken for ours.
 
 ## Threading
 
-The UI is single-threaded. The only other goroutines are the HCI reader (pushes
-reports into a buffered channel, dropping when full) and the key reader (pushes
-keys into a channel). `App.Tick` drains the reports on the UI goroutine, so
-there are no locks around UI state.
+The UI is single-threaded. The other goroutines only push into channels: the
+HCI reader (reports into a buffered channel, dropping when full), the key reader
+(keys into a channel), and the hold-Esc timers in `input` (`time.AfterFunc`,
+sending the exit warning, cancel and quit keys into the same key channel).
+`App.Tick` drains the reports on the UI goroutine, so there are no locks around
+UI state.
 
 ## Display
 
@@ -65,12 +68,21 @@ The logical canvas is always 320x170 landscape. `display.FB` rotates it onto the
 framebuffer (auto 90 degrees when the fb is 170x320), packs pixels according to
 the fb's reported format (RGB565 or 32-bit), and writes only rows that changed
 since the last frame because each write becomes an SPI flush on this panel.
+When the fb is already landscape RGB565 rows are copied directly; otherwise each
+pixel is mapped (the Cardputer Zero's portrait panel takes this path). The frame
+buffer is reused between frames.
+
+The frame rate adapts (`App.FrameInterval`): about 30 fps while something moves
+fast (the lightspeed jump, broadcast waves, the hold-to-exit bar) and 10 fps
+otherwise, which cut idle CPU on the menu from about 22% to 3%. A key press
+redraws at once, so input does not wait for the slow rate.
 
 ## Extending
 
 - New beacons: add rows to `Beacons` in `internal/beacon/beacon.go`; tests check length and header.
 - New radio backend: implement `radio.Radio` (see `radio.Sim` for the smallest example).
-- Screenshots: `make shots` regenerates `docs/screenshots` from the real renderer.
+- Screenshots: `make shots` regenerates `docs/screenshots` and `make store-assets`
+  the store screenshots in `assets/images`, both from the real renderer.
 
 ## Known gaps
 

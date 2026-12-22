@@ -30,13 +30,14 @@ cross-compilation for `linux/arm64` and `linux/arm`.
 Not yet validated: the scanner. It is disabled by default and does nothing
 (no scan commands, no log files) unless you start the app with
 `-enable-scanner`. Controllers that are in extended-advertising mode may also
-reject scanning (see `docs/SETUP.md`, section 5). If something differs on your
+fail to see devices that only send extended advertisements (see
+`docs/SETUP.md`, section 5). If something differs on your
 board, `docs/SETUP.md` lists what to check and which flags fix each likely
 problem.
 
 ## Quick start
 
-On your build machine you only need Go 1.22+ and `ssh`/`scp` (no dpkg).
+On your build machine you only need Go 1.26+ and `ssh`/`scp` (no dpkg).
 Put your device settings in `local.mk` once:
 
 ```
@@ -53,8 +54,10 @@ make install     # build the .deb, scp it, sudo dpkg -i, restart the launcher
 ```
 
 Open **Droid Beacon** from the launcher on the device. `make deb` builds just
-the package (`droid-beacon_<version>-<revision>_arm64.deb`); the version comes from
-`cmd/droid-beacon/main.go`. The package installs the binary to `/usr/bin`, a launcher entry and
+the package (`droid-beacon_<version>-<revision>_arm64.deb`). The version lives in
+two places that must match: `var version` in `cmd/droid-beacon/main.go` (used for
+the package, the splash screen and `-version`) and `"version"` in
+`app-builder.json` (the store manifest); `make store-check` fails if they differ. The package installs the binary to `/usr/bin`, a launcher entry and
 icon under `/usr/share/APPLaunch/`, and its post-install step grants the Bluetooth
 capabilities (it needs `setcap` from `libcap2-bin` on the device).
 
@@ -92,7 +95,14 @@ If a key does not behave, run `./droid-beacon -probe-keys` and remap with
 - Per-beacon **Broadcasts** counter: counts how many times you started that
   beacon this session (the controller does not report individual advertising
   events, so this counts starts, matching the other ports).
-- Title screen that waits for a key, then a white starfield "lightspeed" jump into the menu (any key skips the jump); animated broadcast rings.
+- Title screen that waits for a key, then a white starfield "lightspeed" jump
+  into the menu (any key skips the jump). The title screen shows the version
+  (bottom right) and the Bluetooth mode in use (bottom left, e.g. `hci0 (exclusive)`).
+- Menu and title bar styled after the Cardputer ADV build: starfield behind the
+  list, pulsing beacon icon, numbered badges (a green dot marks beacons used this
+  session) and key-hint chips.
+- Satellite-dish animation on the broadcast screen, ported from the Cardputer
+  ADV build: green waves radiate from the dish while broadcasting.
 - **Scanner** (experimental, enable with `-enable-scanner`): de-duplicates by full payload (addresses rotate), tags each as
   `NEW!` (Disney `0x0183` payload not in the table), `KNOWN`, `DROID`
   (personality chip `03 04 44 81 ..`) or other, with RSSI, count and a detail view.
