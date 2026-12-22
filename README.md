@@ -1,8 +1,9 @@
 # Droid Beacon: M5Stack Cardputer Zero (Go)
 
 Port of the Flipper Zero / Cardputer ADV "Droid Beacon" app to the
-**Cardputer Zero**, a Raspberry Pi CM0 Linux handheld. Written in Go using
-**only the standard library**: no cgo, no external modules, one static binary.
+**Cardputer Zero**, a Raspberry Pi CM0 Linux handheld. Written in Go with
+the standard library plus `golang.org/x/sys` and `golang.org/x/term` (pure Go,
+from the Go project): no cgo, one static binary.
 
 It broadcasts the Galaxy's Edge location beacons (manufacturer ID `0x0183` plus
 a 6-byte payload) as non-connectable BLE advertisements. It also has an
@@ -125,7 +126,7 @@ Lucasfilm.
 cmd/droid-beacon/     entry point: flags, wiring, main loop, signals
 internal/
   beacon/             beacon table, AD-structure parsing, tagging
-  hci/                raw HCI socket client (stdlib syscall)
+  hci/                raw HCI socket client (golang.org/x/sys/unix)
   radio/              Radio interface; HCI radio, "unavailable" radio, simulator
   gfx/                RGB565 canvas, 5x7 font, palette
   display/            framebuffer (mmap, rotation, dirty rows) and PNG backends

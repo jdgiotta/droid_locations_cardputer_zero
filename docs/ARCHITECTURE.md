@@ -1,11 +1,17 @@
 # Architecture and porting notes
 
-## Why Go, why no dependencies
+## Why Go, and the only dependencies
 
 The Cardputer Zero runs Linux, so unlike the ESP32-based Cardputer ADV there is
 no Arduino framework: BLE, display and keyboard are ordinary Linux interfaces.
-Go can reach all three from the standard library, which gives one static,
-cgo-free binary that cross-compiles with `GOOS=linux GOARCH=arm64`.
+Go reaches all three with the standard library plus `golang.org/x/sys/unix`
+(Bluetooth sockets, ioctls, mmap, termios) and `golang.org/x/term` (saving and
+restoring the terminal). Both are pure Go from the Go project, so the result is
+still one static, cgo-free binary that cross-compiles with
+`GOOS=linux GOARCH=arm64`. The official CardputerZero SDK (M5Stack_Linux_Libs,
+LVGL) is C/C++ and would need cgo, so it is not used. A few kernel constants
+that x/sys/unix does not define (HCIDEVUP/DOWN, HCI_FILTER, EVIOCGRAB,
+FBIOGET_*SCREENINFO) are declared next to the code that uses them.
 
 | Concern | ESP32 / Flipper build | This build |
 |---|---|---|

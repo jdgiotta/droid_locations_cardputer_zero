@@ -1,4 +1,4 @@
-# Droid Beacon for Cardputer Zero. Pure Go, no cgo, no external modules.
+# Droid Beacon for Cardputer Zero. Pure Go (stdlib + golang.org/x/sys, x/term), no cgo.
 #
 #   make install        build the .deb, copy it to the device, install it,
 #                       and restart the launcher

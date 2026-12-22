@@ -3,15 +3,17 @@
 package display
 
 import (
-	"droidbeacon/internal/gfx"
 	"encoding/binary"
 	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
+
+	"droidbeacon/internal/gfx"
 )
 
 // Display shows a finished Canvas.
@@ -22,10 +24,20 @@ type Display interface {
 
 // ------------------------------------------------------------- framebuffer
 
+// fbdev ioctls; not defined in golang.org/x/sys/unix.
 const (
 	fbiogetVscreeninfo = 0x4600
 	fbiogetFscreeninfo = 0x4602
 )
+
+// ioctlPtr runs an ioctl whose argument is a pointer to a struct that the
+// kernel fills in. x/sys/unix has no exported helper for arbitrary structs.
+func ioctlPtr(fd uintptr, req uintptr, arg unsafe.Pointer) error {
+	if _, _, e := unix.Syscall(unix.SYS_IOCTL, fd, req, uintptr(arg)); e != 0 {
+		return e
+	}
+	return nil
+}
 
 // FB draws to a Linux fbdev device. On the Cardputer Zero the ST7789V
 // is exposed by the kernel DRM driver with fbdev emulation (/dev/fb_lcd or
@@ -65,9 +77,9 @@ func OpenFB(path string, rotate int) (*FB, error) {
 		return nil, fmt.Errorf("open framebuffer %s: %w (is the user in the 'video' group?)", path, err)
 	}
 	var v [40]uint32 // struct fb_var_screeninfo (160 bytes)
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), fbiogetVscreeninfo, uintptr(unsafe.Pointer(&v[0]))); e != 0 {
+	if err := ioctlPtr(f.Fd(), fbiogetVscreeninfo, unsafe.Pointer(&v[0])); err != nil {
 		_ = f.Close() // cleanup on a path that already failed; the original error is returned
-		return nil, fmt.Errorf("FBIOGET_VSCREENINFO: %w", e)
+		return nil, fmt.Errorf("FBIOGET_VSCREENINFO: %w", err)
 	}
 	d := &FB{f: f, first: true,
 		w: int(v[0]), h: int(v[1]), bpp: int(v[6]),
@@ -83,7 +95,7 @@ func OpenFB(path string, rotate int) (*FB, error) {
 		lineOff = 44
 	}
 	d.stride = virtW * d.bpp / 8
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), fbiogetFscreeninfo, uintptr(unsafe.Pointer(&fix[0]))); e == 0 {
+	if ioctlPtr(f.Fd(), fbiogetFscreeninfo, unsafe.Pointer(&fix[0])) == nil {
 		if ll := int(binary.LittleEndian.Uint32(fix[lineOff:])); ll >= d.w*d.bpp/8 {
 			d.stride = ll
 		}
@@ -95,7 +107,7 @@ func OpenFB(path string, rotate int) (*FB, error) {
 	if virtH < d.h {
 		virtH = d.h
 	}
-	d.mem, err = syscall.Mmap(int(f.Fd()), 0, d.stride*virtH, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	d.mem, err = unix.Mmap(int(f.Fd()), 0, d.stride*virtH, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
 	if err != nil {
 		_ = f.Close() // cleanup on a path that already failed; the original error is returned
 		return nil, fmt.Errorf("mmap framebuffer: %w", err)
@@ -203,7 +215,7 @@ func (d *FB) Close() error {
 		for i := range d.mem {
 			d.mem[i] = 0 // leave a black screen for the launcher
 		}
-		_ = syscall.Munmap(d.mem) // only fails on a bad mapping; the fd close below still runs
+		_ = unix.Munmap(d.mem) // only fails on a bad mapping; the fd close below still runs
 		d.mem = nil
 	}
 	return d.f.Close()

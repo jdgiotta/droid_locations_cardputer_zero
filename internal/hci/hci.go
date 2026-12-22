@@ -1,5 +1,5 @@
 // Package hci is a minimal raw-HCI client for Linux (AF_BLUETOOTH sockets),
-// written against the standard library only.
+// written against the standard library and golang.org/x/sys/unix.
 package hci
 
 import (
@@ -8,24 +8,22 @@ import (
 	"fmt"
 	"os"
 	"sync"
-	"syscall"
 	"time"
-	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 // It speaks just enough of the Bluetooth
 // HCI protocol to run a non-connectable advertiser and a LE scanner.
 
+// Not defined in golang.org/x/sys/unix.
 const (
-	afBluetooth     = 31
-	btprotoHCI      = 1
-	hciChanRaw      = 0
-	hciChanUser     = 1
-	solHCI          = 0
-	hciFilterOpt    = 2
+	hciFilterOpt    = 2          // HCI_FILTER socket option (SOL_HCI)
 	hciDevUpIoctl   = 0x400448C9 // HCIDEVUP = _IOW('H', 201, int)
 	hciDevDownIoctl = 0x400448CA // HCIDEVDOWN = _IOW('H', 202, int)
+)
 
+const (
 	pktCommand = 0x01
 	pktEvent   = 0x04
 
@@ -113,45 +111,38 @@ type Conn struct {
 // channel, where completions for other senders' commands are also delivered.
 // Both need CAP_NET_RAW and CAP_NET_ADMIN.
 func Open(dev int, user bool) (*Conn, error) {
-	fd, err := syscall.Socket(afBluetooth, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, btprotoHCI)
+	fd, err := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.BTPROTO_HCI)
 	if err != nil {
 		return nil, fmt.Errorf("open HCI socket: %w (needs CAP_NET_RAW, see docs/SETUP.md)", err)
 	}
 	if !user {
 		// Bring the controller up if it is down; EALREADY/EBUSY are fine.
-		_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), hciDevUpIoctl, uintptr(dev))
+		_ = unix.IoctlSetInt(fd, hciDevUpIoctl, dev)
 	}
-	type sockaddrHCI struct{ Family, Dev, Channel uint16 }
-	ch := uint16(hciChanRaw)
+	sa := &unix.SockaddrHCI{Dev: uint16(dev), Channel: unix.HCI_CHANNEL_RAW}
 	if user {
-		ch = hciChanUser
+		sa.Channel = unix.HCI_CHANNEL_USER
 	}
-	sa := sockaddrHCI{afBluetooth, uint16(dev), ch}
-	bind := func() syscall.Errno {
-		_, _, e := syscall.Syscall(syscall.SYS_BIND, uintptr(fd), uintptr(unsafe.Pointer(&sa)), unsafe.Sizeof(sa))
-		return e
-	}
-	var e syscall.Errno
 	if user {
 		// The user channel only binds to a controller that is down. bluetoothd
 		// can power it back up between our ioctl and bind, so retry briefly.
 		for range 5 {
-			_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), hciDevDownIoctl, uintptr(dev))
-			if e = bind(); !errors.Is(e, syscall.EBUSY) && !errors.Is(e, syscall.EALREADY) {
+			_ = unix.IoctlSetInt(fd, hciDevDownIoctl, dev) // a failure shows up at bind
+			if err = unix.Bind(fd, sa); !errors.Is(err, unix.EBUSY) && !errors.Is(err, unix.EALREADY) {
 				break
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
 	} else {
-		e = bind()
+		err = unix.Bind(fd, sa)
 	}
-	if e != 0 {
-		_ = syscall.Close(fd) // cleanup on a path that already failed; the original error is returned
+	if err != nil {
+		_ = unix.Close(fd) // cleanup on a path that already failed; the original error is returned
 		hint := "is hci" + fmt.Sprint(dev) + " present? (hciconfig / bluetoothctl list)"
 		if user {
 			hint = "could not take the controller for exclusive use; is another program using it?"
 		}
-		return nil, fmt.Errorf("bind hci%d: %w (%s)", dev, e, hint)
+		return nil, fmt.Errorf("bind hci%d: %w (%s)", dev, err, hint)
 	}
 	if !user {
 		// struct hci_ufilter { u32 type_mask; u32 event_mask[2]; u16 opcode; }
@@ -159,14 +150,13 @@ func Open(dev int, user bool) (*Conn, error) {
 		binary.LittleEndian.PutUint32(flt[0:], 1<<pktEvent)
 		binary.LittleEndian.PutUint32(flt[4:], 1<<evCmdComplete|1<<evCmdStatus)
 		binary.LittleEndian.PutUint32(flt[8:], 1<<(evLEMeta-32))
-		if _, _, e := syscall.Syscall6(syscall.SYS_SETSOCKOPT, uintptr(fd), solHCI, hciFilterOpt,
-			uintptr(unsafe.Pointer(&flt[0])), uintptr(len(flt)), 0); e != 0 {
-			_ = syscall.Close(fd) // cleanup on a path that already failed; the original error is returned
-			return nil, fmt.Errorf("set HCI filter: %w", e)
+		if err := unix.SetsockoptString(fd, unix.SOL_HCI, hciFilterOpt, string(flt[:])); err != nil {
+			_ = unix.Close(fd) // cleanup on a path that already failed; the original error is returned
+			return nil, fmt.Errorf("set HCI filter: %w", err)
 		}
 	}
-	if err := syscall.SetNonblock(fd, true); err != nil {
-		_ = syscall.Close(fd) // cleanup on a path that already failed; the original error is returned
+	if err := unix.SetNonblock(fd, true); err != nil {
+		_ = unix.Close(fd) // cleanup on a path that already failed; the original error is returned
 		return nil, err
 	}
 	h := &Conn{f: os.NewFile(uintptr(fd), "hci"), user: user, resp: make(chan hciResp, 16), done: make(chan struct{})}

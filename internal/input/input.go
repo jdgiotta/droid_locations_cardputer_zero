@@ -10,9 +10,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
 // Key is an app-level key press.
@@ -145,17 +147,17 @@ type Evdev struct {
 	f *os.File
 }
 
-const evIocGrab = 0x40044590 // EVIOCGRAB
+const evIocGrab = 0x40044590 // EVIOCGRAB; not defined in golang.org/x/sys/unix
 
 func OpenEvdev(path string, grab bool) (*Evdev, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w (is the user in the 'input' group?)", path, err)
 	}
 	if grab {
-		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), evIocGrab, 1); e != 0 {
+		if err := unix.IoctlSetInt(int(f.Fd()), evIocGrab, 1); err != nil {
 			_ = f.Close() // cleanup on a path that already failed; the original error is returned
-			return nil, fmt.Errorf("EVIOCGRAB %s: %w", path, e)
+			return nil, fmt.Errorf("EVIOCGRAB %s: %w", path, err)
 		}
 	}
 	return &Evdev{f: f}, nil
@@ -166,7 +168,7 @@ func (r *Evdev) Close() error { return r.f.Close() }
 // Next blocks until a key event arrives and returns its code and value
 // (0 release, 1 press, 2 autorepeat).
 func (r *Evdev) Next() (code uint16, value int32, err error) {
-	tv := int(unsafe.Sizeof(syscall.Timeval{}))
+	tv := int(unsafe.Sizeof(unix.Timeval{})) // struct input_event starts with a timeval
 	buf := make([]byte, tv+8)
 	for {
 		if _, err = readFull(r.f, buf); err != nil {
@@ -303,20 +305,26 @@ func PumpEvdev(r *Evdev, km map[uint16]Key, out chan<- Key) {
 // Stdin reads keys from a terminal for development on a laptop or over
 // SSH: arrows, Enter, Esc, Backspace, 1-9 and the same letter keys.
 type Stdin struct {
-	saved *syscall.Termios
+	saved *term.State
 }
 
+// OpenStdin turns off line buffering and echo so single keys arrive at once.
+// It deliberately does not use term.MakeRaw: that would also disable Ctrl-C
+// and output newline translation, which matter when running over SSH.
 func OpenStdin() *Stdin {
 	s := &Stdin{}
-	var t syscall.Termios
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, 0, syscall.TCGETS, uintptr(unsafe.Pointer(&t))); e == 0 {
-		saved := t
-		s.saved = &saved
-		t.Lflag &^= syscall.ICANON | syscall.ECHO
-		t.Cc[syscall.VMIN] = 1
-		t.Cc[syscall.VTIME] = 0
-		// Best effort: if raw mode cannot be set, keys still arrive after Enter.
-		_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, 0, syscall.TCSETS, uintptr(unsafe.Pointer(&t)))
+	fd := int(os.Stdin.Fd())
+	saved, err := term.GetState(fd)
+	if err != nil { // not a terminal (piped input): read it as-is
+		return s
+	}
+	s.saved = saved
+	if t, err := unix.IoctlGetTermios(fd, unix.TCGETS); err == nil {
+		t.Lflag &^= unix.ICANON | unix.ECHO
+		t.Cc[unix.VMIN] = 1
+		t.Cc[unix.VTIME] = 0
+		// Best effort: if this fails, keys still arrive after Enter.
+		_ = unix.IoctlSetTermios(fd, unix.TCSETS, t)
 	}
 	return s
 }
@@ -324,7 +332,7 @@ func OpenStdin() *Stdin {
 func (s *Stdin) Close() {
 	if s.saved != nil {
 		// Best effort at exit; `reset` fixes the terminal if this ever fails.
-		_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, 0, syscall.TCSETS, uintptr(unsafe.Pointer(s.saved)))
+		_ = term.Restore(int(os.Stdin.Fd()), s.saved)
 	}
 }
 
