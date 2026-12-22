@@ -266,9 +266,16 @@ func (h *holdToQuit) release() {
 	}
 }
 
-// PumpEvdev turns key events into app keys on out until the device closes.
+// EventSource yields raw key events: a Linux KEY_* code and a value (0
+// release, 1 press, 2 autorepeat). Evdev is one; the desktop emulator is
+// another, so both share the key map and hold-to-quit handling below.
+type EventSource interface {
+	Next() (code uint16, value int32, err error)
+}
+
+// PumpEvents turns key events into app keys on out until the source fails.
 // Keys mapped to Back are short-press Back, hold-to-quit (see holdToQuit).
-func PumpEvdev(r *Evdev, km map[uint16]Key, out chan<- Key) {
+func PumpEvents(r EventSource, km map[uint16]Key, out chan<- Key) {
 	send := func(k Key) {
 		select {
 		case out <- k:

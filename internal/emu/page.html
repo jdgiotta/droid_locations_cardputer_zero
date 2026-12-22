@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Droid Beacon emulator</title>
+<style>
+  :root { --scale: 3; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px;
+    background: #0b0e14; color: #c9d1dc;
+    font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .device {
+    padding: 22px; border-radius: 22px; background: #1b2029;
+    box-shadow: 0 0 0 1px #2c3340, 0 18px 50px #000a;
+  }
+  .screen {
+    position: relative; width: calc(320px * var(--scale)); height: calc(170px * var(--scale));
+    background: #000; border-radius: 4px; overflow: hidden; outline: 1px solid #000;
+  }
+  .screen img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  .overlay {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: #000c; color: #fff; font-size: 16px; text-align: center; padding: 20px;
+  }
+  .overlay.show { display: flex; }
+  .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 980px; }
+  button {
+    font: inherit; color: #dfe6ef; background: #262d39; border: 1px solid #39424f;
+    border-radius: 6px; padding: 6px 10px; min-width: 38px; cursor: pointer; user-select: none;
+  }
+  button:hover { background: #2f3746; }
+  button.down { background: #00465f; border-color: #00b8d9; }
+  .status { color: #7f8a99; }
+  .status b { color: #3ceb6e; font-weight: normal; }
+  .status b.off { color: #ff5046; }
+  table { border-collapse: collapse; color: #9aa5b4; }
+  td { padding: 1px 10px; }
+  td:first-child { color: #dfe6ef; text-align: right; }
+  kbd { color: #dfe6ef; }
+</style>
+</head>
+<body>
+<div class="device">
+  <div class="screen">
+    <img id="screen" alt="Emulated 320x170 display">
+    <div class="overlay show" id="overlay">Connecting…</div>
+  </div>
+</div>
+
+<div class="bar" id="keys">
+  <button data-code="ArrowUp">↑</button>
+  <button data-code="ArrowDown">↓</button>
+  <button data-code="ArrowLeft">←</button>
+  <button data-code="ArrowRight">→</button>
+  <button data-code="Enter">Enter</button>
+  <button data-code="Escape" title="Click for Back; hold for 3 s to exit">Esc</button>
+  <button data-code="KeyS">s</button>
+  <button data-code="KeyF">f</button>
+  <button data-code="KeyA">a</button>
+  <button data-code="KeyC">c</button>
+  <button data-code="KeyB">b</button>
+  <button data-code="KeyQ">q</button>
+</div>
+
+<div class="bar">
+  <button id="zoomOut" title="Smaller">−</button>
+  <button id="zoomIn" title="Larger">+</button>
+  <button id="shot" title="Save the current frame as a PNG">Screenshot</button>
+  <span class="status" id="status">scale 3× · <b class="off">disconnected</b></span>
+</div>
+
+<table>
+  <tr><td><kbd>↑ ↓ ← →</kbd> or <kbd>; . , /</kbd></td><td>move</td></tr>
+  <tr><td><kbd>1</kbd>–<kbd>9</kbd></td><td>jump to beacon</td></tr>
+  <tr><td><kbd>Enter</kbd></td><td>select / start / stop</td></tr>
+  <tr><td><kbd>Esc</kbd> <kbd>Backspace</kbd> <kbd>`</kbd></td><td>back; hold 3 s to exit</td></tr>
+  <tr><td><kbd>s f a c b</kbd></td><td>scanner, filter, active, clear, test broadcast</td></tr>
+  <tr><td><kbd>q</kbd></td><td>quit</td></tr>
+</table>
+
+<script>
+"use strict";
+const img = document.getElementById("screen");
+const overlay = document.getElementById("overlay");
+const statusEl = document.getElementById("status");
+
+// ---- zoom
+let scale = Number(localStorage.getItem("emuScale")) || 3;
+let connected = false;
+function render() {
+  document.documentElement.style.setProperty("--scale", scale);
+  statusEl.innerHTML = `scale ${scale}× · ` +
+    (connected ? "<b>connected</b>" : '<b class="off">disconnected</b>');
+}
+function zoom(d) {
+  scale = Math.min(6, Math.max(1, scale + d));
+  localStorage.setItem("emuScale", scale);
+  render();
+}
+document.getElementById("zoomIn").onclick = () => zoom(1);
+document.getElementById("zoomOut").onclick = () => zoom(-1);
+document.getElementById("shot").onclick = () => {
+  if (!img.src) return;
+  const a = document.createElement("a");
+  a.href = img.src;
+  a.download = "droid-beacon-" + new Date().toISOString().replace(/[:.]/g, "-") + ".png";
+  a.click();
+};
+render();
+
+// ---- frames
+const es = new EventSource("/events");
+es.onopen = () => { connected = true; render(); };
+es.onmessage = (e) => {
+  img.src = "data:image/png;base64," + e.data;
+  overlay.classList.remove("show");
+};
+es.addEventListener("bye", () => {
+  es.close();
+  connected = false; render();
+  overlay.textContent = "The app has exited. Restart it and reload this page.";
+  overlay.classList.add("show");
+});
+es.onerror = () => {
+  connected = false; render();
+  if (es.readyState === EventSource.CLOSED) {
+    overlay.textContent = "Lost the connection to the app.";
+    overlay.classList.add("show");
+  }
+};
+
+// ---- keys
+// Events are sent strictly in order: a release that overtook its press would
+// break hold-Esc-to-exit.
+let queue = Promise.resolve();
+function send(code, v) {
+  const body = new URLSearchParams({ code, v: String(v) });
+  queue = queue.then(() => fetch("/key", { method: "POST", body }).catch(() => {}));
+}
+
+const held = new Set();
+function press(code, repeat) {
+  if (held.has(code) && !repeat) return;
+  held.add(code);
+  send(code, repeat ? 2 : 1);
+  markButton(code, true);
+}
+function release(code) {
+  if (!held.delete(code)) return;
+  send(code, 0);
+  markButton(code, false);
+}
+function markButton(code, down) {
+  const b = document.querySelector(`#keys button[data-code="${code}"]`);
+  if (b) b.classList.toggle("down", down);
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // leave browser shortcuts alone
+  e.preventDefault();
+  press(e.code, e.repeat && held.has(e.code));
+});
+document.addEventListener("keyup", (e) => {
+  e.preventDefault();
+  release(e.code);
+});
+// Losing focus while a key is down would otherwise leave it held, and a held
+// Esc quits the app.
+window.addEventListener("blur", () => [...held].forEach(release));
+
+for (const b of document.querySelectorAll("#keys button")) {
+  const code = b.dataset.code;
+  b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); press(code, false); });
+  b.addEventListener("pointerup", () => release(code));
+  b.addEventListener("pointercancel", () => release(code));
+}
+</script>
+</body>
+</html>

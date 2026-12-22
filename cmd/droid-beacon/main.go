@@ -38,6 +38,7 @@ type config struct {
 	logDir  string
 	pngDir  string
 	pngScl  int
+	webAddr string
 	noSplsh bool
 	scanner bool
 	probe   bool
@@ -54,16 +55,17 @@ func parseFlags() config {
 	flag.StringVar(&c.radio, "radio", "hci", "radio backend: hci | sim (fake radio for UI development)")
 	flag.IntVar(&c.hci, "hci", 0, "Bluetooth controller number (hciN)")
 	flag.StringVar(&c.channel, "hci-channel", "auto", "HCI channel: auto (user, else raw) | user (exclusive; takes the controller from bluetoothd while running) | raw (shared; command results can be confused with other senders')")
-	flag.StringVar(&c.display, "display", "fb", "display backend: fb | png")
+	flag.StringVar(&c.display, "display", "fb", "display backend: fb | png | web (desktop emulator in a browser)")
 	flag.StringVar(&c.fb, "fb", "", "framebuffer device (default: auto /dev/fb_lcd, /dev/fb1, /dev/fb0)")
 	flag.IntVar(&c.rotate, "rotate", -1, "rotate UI onto the framebuffer: 0|90|180|270 (default: auto)")
-	flag.StringVar(&c.input, "input", "auto", "key source: auto | evdev | stdin")
+	flag.StringVar(&c.input, "input", "auto", "key source: auto (evdev with fb, the page with web, else stdin) | evdev | stdin | web")
 	flag.StringVar(&c.kbd, "kbd", "", "keyboard evdev device (default: auto-detect TCA8418)")
 	flag.BoolVar(&c.grab, "grab", false, "EVIOCGRAB the keyboard so other programs do not see the keys")
 	flag.StringVar(&c.keymap, "keymap", "", "key overrides, e.g. up=103,down=108,back=14 (see -probe-keys)")
 	flag.StringVar(&c.logDir, "logdir", filepath.Join(base, "DroidBeacon", "logs"), "directory for ble_scan_NNN.csv logs")
 	flag.StringVar(&c.pngDir, "png-dir", "/tmp/droid-beacon", "output directory for -display png")
 	flag.IntVar(&c.pngScl, "png-scale", 2, "PNG enlargement factor")
+	flag.StringVar(&c.webAddr, "web-addr", "127.0.0.1:8320", "listen address for -display web")
 	flag.BoolVar(&c.scanner, "enable-scanner", false, "enable the experimental BLE scanner (not yet tested on real beacons)")
 	flag.BoolVar(&c.noSplsh, "no-splash", false, "skip the splash screen")
 	flag.BoolVar(&c.probe, "probe-keys", false, "print raw key codes from the keyboard and exit (Ctrl-C to stop)")
@@ -158,6 +160,7 @@ func run(cfg config) error {
 
 	// Display.
 	var disp display.Display
+	var web input.EventSource
 	switch cfg.display {
 	case "fb":
 		path := cfg.fb
@@ -177,6 +180,12 @@ func run(cfg config) error {
 		}
 		fmt.Fprintln(os.Stderr, "droid-beacon: writing", filepath.Join(cfg.pngDir, "latest.png"))
 		disp = d
+	case "web":
+		d, keys, err := openEmulator(cfg.webAddr)
+		if err != nil {
+			return err
+		}
+		disp, web = d, keys
 	default:
 		return fmt.Errorf("unknown -display %q", cfg.display)
 	}
@@ -188,8 +197,24 @@ func run(cfg config) error {
 	if err := input.ParseKeymap(cfg.keymap, km); err != nil {
 		return err
 	}
-	useEvdev := cfg.input == "evdev" || (cfg.input == "auto" && cfg.display == "fb")
-	if useEvdev {
+	src := cfg.input
+	if src == "auto" {
+		switch cfg.display {
+		case "fb":
+			src = "evdev"
+		case "web":
+			src = "web"
+		default:
+			src = "stdin"
+		}
+	}
+	switch src {
+	case "web":
+		if web == nil {
+			return fmt.Errorf("-input web needs -display web")
+		}
+		go input.PumpEvents(web, km, keys)
+	case "evdev":
 		path := cfg.kbd
 		if path == "" {
 			var err error
@@ -202,11 +227,13 @@ func run(cfg config) error {
 			return err
 		}
 		defer closeOrWarn("keyboard", r)
-		go input.PumpEvdev(r, km, keys)
-	} else {
+		go input.PumpEvents(r, km, keys)
+	case "stdin":
 		s := input.OpenStdin()
 		defer s.Close()
 		go input.PumpStdin(keys)
+	default:
+		return fmt.Errorf("unknown -input %q", cfg.input)
 	}
 
 	a := app.NewApp(rd, cfg.logDir, time.Now)

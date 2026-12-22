@@ -77,6 +77,19 @@ fast (the lightspeed jump, broadcast waves, the hold-to-exit bar) and 10 fps
 otherwise, which cut idle CPU on the menu from about 22% to 3%. A key press
 redraws at once, so input does not wait for the slow rate.
 
+## Desktop emulator (internal/emu)
+
+`-display web` serves a page that shows the canvas and sends keys back.
+`emu.Server` implements both `display.Display` and `input.EventSource`:
+`Present` PNG-encodes changed frames and pushes them over server-sent events,
+and the page POSTs each `KeyboardEvent.code` with 0/1/2 (release, press,
+repeat). The server maps these to Linux key codes, so `input.PumpEvents` handles
+them exactly like evdev input. The page sends events one at a time, in order,
+because a release that arrived before its press would break hold-to-exit.
+Only net/http from the standard library is used, so the build is still cgo-free.
+The Makefile's device build passes `-tags noemu`, which keeps net/http out of
+the binary (it is otherwise about 2.4 times larger).
+
 ## Extending
 
 - New beacons: add rows to `Beacons` in `internal/beacon/beacon.go`; tests check length and header.

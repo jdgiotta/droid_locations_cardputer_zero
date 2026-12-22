@@ -1,9 +1,11 @@
 # Droid Beacon for Cardputer Zero. Pure Go (stdlib + golang.org/x/sys, x/term), no cgo.
+# The device build uses -tags noemu to leave the desktop emulator out.
 #
 #   make install        build the .deb, copy it to the device, install it,
 #                       and restart the launcher
 #   make deb            just build the .deb
 #   make test           vet + unit tests
+#   make emu            run the UI in a browser on this machine (simulated radio)
 #
 # Put your device settings in local.mk (not tracked) so you never retype them.
 # (Not USER/HOST: your shell already sets USER, which would override a default.)
@@ -23,11 +25,11 @@ MAINTAINER ?= droid-beacon <noreply@localhost>
 # Store guideline: packagename_version-revision_arm64.deb
 DEB       := $(BIN)_$(VERSION)-$(REVISION)_arm64.deb
 
-.PHONY: all arm64 deb install test shots store-assets store-check clean
+.PHONY: all arm64 deb install test emu shots store-assets store-check clean
 all: deb
 
 arm64:
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/droid-beacon
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -tags noemu -ldflags "-s -w" -o $(BIN) ./cmd/droid-beacon
 
 deb: arm64
 	go run ./tools/mkdeb -bin $(BIN) -icon assets/icon/icon-100.png -version $(VERSION)-$(REVISION) -out $(DEB) -exec-args "$(EXEC_ARGS)" -maintainer "$(MAINTAINER)"
@@ -38,6 +40,12 @@ install: deb
 
 test:
 	go vet ./... && go test ./...
+
+# Desktop emulator: open the printed URL (default http://127.0.0.1:8320/).
+# Pass extra flags with EMU_ARGS, e.g. EMU_ARGS=-no-splash.
+EMU_ARGS ?=
+emu:
+	go run ./cmd/droid-beacon -display web -radio sim -enable-scanner $(EMU_ARGS)
 
 # Regenerate docs/screenshots from the test renderer.
 shots:

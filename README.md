@@ -64,7 +64,16 @@ capabilities (it needs `setcap` from `libcap2-bin` on the device).
 Run it from the launcher rather than from SSH: the launcher keeps drawing to the
 screen and reading keys, which is what makes a hand-started copy lose focus.
 
-Try the UI without hardware:
+Try the UI without hardware in the desktop emulator:
+
+```
+make emu         # then open http://127.0.0.1:8320/
+```
+
+It shows the 320x170 screen in a browser page at an adjustable scale, with a
+simulated radio and the scanner turned on. Your keyboard (or the on-page
+buttons) drives it through the same key map as the device, so holding Esc to exit works too.
+Use **Screenshot** on the page to save the current frame. Without a browser:
 
 ```
 go run ./cmd/droid-beacon -display png -radio sim -input stdin     # keys in the terminal, frames in /tmp/droid-beacon/latest.png

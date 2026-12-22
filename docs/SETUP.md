@@ -99,6 +99,15 @@ permissions as broadcasting, and the controller must not be busy advertising.
 
 ## 6. Sanity run without hardware
 
+The desktop emulator (`make emu`) runs the app with a simulated radio and
+serves the screen at `http://127.0.0.1:8320/` (change with `-web-addr`). Browser
+key presses and releases are sent to the app as Linux key codes, so they go
+through the device key map, any `-keymap` overrides and hold-Esc-to-exit. If the
+browser window loses focus, every held key is released. The emulator is
+left out of the device build (`-tags noemu`), so it adds nothing to the `.deb`.
+
+Without a browser, frames can be written to a PNG and keys read from the terminal:
+
 ```
 go run ./cmd/droid-beacon -display png -radio sim -input stdin -enable-scanner
 ```
