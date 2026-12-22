@@ -29,8 +29,9 @@ const (
 	pkgName    = "droid-beacon"
 	appName    = "Droid Beacon"
 	binPath    = "usr/bin/" + pkgName
-	desktopDir = "usr/share/APPLaunch/applications/"
-	iconDir    = "usr/share/APPLaunch/share/images/"
+	launchDir  = "usr/share/APPLaunch/"
+	desktopDir = launchDir + "applications/"
+	iconDir    = launchDir + "share/images/"
 )
 
 const postinst = `#!/bin/sh
@@ -86,7 +87,10 @@ func build(binFile, version, out, execArgs, iconFile, arch, maint string) error 
 	if execArgs != "" {
 		exec += " " + execArgs
 	}
-	desktop := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\n", appName, exec, pkgName)
+	// APPLaunch resolves Icon relative to /usr/share/APPLaunch/; a bare name
+	// is not found and the launcher shows its default logo instead.
+	icon := strings.TrimPrefix(iconDir, launchDir) + pkgName + ".png"
+	desktop := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\nTerminal=false\n", appName, exec, icon)
 
 	type file struct {
 		name string

@@ -2,4 +2,5 @@
 Type=Application
 Name=Droid Beacon
 Exec=/usr/bin/droid-beacon
-Icon=droid-beacon
+Icon=share/images/droid-beacon.png
+Terminal=false

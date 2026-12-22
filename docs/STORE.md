@@ -8,6 +8,7 @@ Based on "CardputerZero Application Development Guidelines" (PDF, saved
 | Filename `package_version-revision_arm64.deb` | Met, checked. Bump `REVISION` for packaging-only changes |
 | App name, package name, version, one-line summary | Met, checked. Name uniqueness can only be confirmed by the store |
 | Icon: square PNG, 128-512 px, no rounded corners or border | Met, checked (`assets/images/icon.png`) |
+| Launcher icon shows in APPLaunch | Met, checked: the `.desktop` entry's `Icon=share/images/droid-beacon.png` (relative to `/usr/share/APPLaunch/`) must name a file in the package, or the launcher shows its default logo |
 | Screenshots: PNG, exactly 320x170 | Met, checked. Regenerate with `make store-assets` |
 | 1-2 categories from the list | Met, checked ("Radio & Comms") |
 | All seven permissions declared | Met, checked. See below |

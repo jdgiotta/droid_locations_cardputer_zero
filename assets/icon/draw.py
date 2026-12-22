@@ -56,31 +56,18 @@ cx, base_y, R = C, 172, 80
 bot = layer()
 b = ImageDraw.Draw(bot)
 b.pieslice([P(cx - R), P(base_y - R), P(cx + R), P(base_y + R)], 180, 360, fill=(176, 98, 40, 255))
-dmask = Image.new('L', (N, N), 0)
-ImageDraw.Draw(dmask).pieslice([P(cx - R), P(base_y - R), P(cx + R), P(base_y + R)], 180, 360, fill=255)
-hl = layer()
-h = ImageDraw.Draw(hl)
-h.ellipse([P(cx - R + 10), P(base_y - R + 8), P(cx + 10), P(base_y - 6)], fill=(222, 140, 66, 255))
-h.ellipse([P(cx - R + 22), P(base_y - R + 16), P(cx - 14), P(base_y - 32)], fill=(240, 172, 98, 255))
-bot = comp(bot, hl, dmask)
-b = ImageDraw.Draw(bot)
 b.arc([P(cx - 60), P(base_y - 60), P(cx + 60), P(base_y + 60)], 200, 340, fill=(110, 56, 20, 255), width=P(3))
+# Flat style: solid fills only, no highlights, shading or glow on the droid or dish.
 # eye: a round cyan lens in a square housing, centred on the dome. It is part of
 # the droid half, so the centre line cuts it as if the dish overlapped the dome.
 ex, ey, EH, ER = cx, base_y - 44, 19, 12   # centre, housing half-size, lens radius
-g = layer()
-ImageDraw.Draw(g).ellipse([P(ex - ER - 6), P(ey - ER - 6), P(ex + ER + 6), P(ey + ER + 6)], fill=(0, 220, 255, 200))
-bot = Image.alpha_composite(bot, g.filter(ImageFilter.GaussianBlur(P(8))))
-b = ImageDraw.Draw(bot)
 b.rounded_rectangle([P(ex - EH), P(ey - EH), P(ex + EH), P(ey + EH)], radius=P(6), fill=(8, 22, 34, 255), outline=(110, 56, 20, 255), width=P(2))
 b.ellipse([P(ex - ER - 2), P(ey - ER - 2), P(ex + ER + 2), P(ey + ER + 2)], fill=(0, 90, 120, 255))   # lens rim
 b.ellipse([P(ex - ER), P(ey - ER), P(ex + ER), P(ey + ER)], fill=(0, 230, 255, 255))
 b.ellipse([P(ex - 5), P(ey - 5), P(ex + 5), P(ey + 5)], fill=(0, 150, 200, 255))                     # pupil
-b.ellipse([P(ex - 8), P(ey - 9), P(ex - 2), P(ey - 3)], fill=(220, 252, 255, 255))                   # highlight
 for rx in (cx - 58, cx - 26):
     ry = base_y - 16
-    b.ellipse([P(rx - 4), P(ry - 4), P(rx + 4), P(ry + 4)], fill=(70, 34, 12, 255))
-    b.ellipse([P(rx - 3), P(ry - 3), P(rx + 1), P(ry + 1)], fill=(236, 170, 100, 255))
+    b.ellipse([P(rx - 4), P(ry - 4), P(rx + 4), P(ry + 4)], fill=(110, 56, 20, 255))
 # base band with amber trim
 b.rounded_rectangle([P(cx - R - 8), P(base_y), P(cx + R + 8), P(base_y + 18)], radius=P(7), fill=(34, 42, 58, 255))
 b.rectangle([P(cx - R - 4), P(base_y + 3), P(cx + R + 4), P(base_y + 6)], fill=(255, 176, 0, 255))
@@ -94,7 +81,6 @@ def Q(x, y): return (P(px + x * Z), P(py + y * Z))
 dish = layer()
 k = ImageDraw.Draw(dish)
 k.chord([*Q(-40, -34), *Q(40, 2)], 0, 180, fill=(196, 204, 218, 255))   # bowl
-k.chord([*Q(-40, -34), *Q(40, 2)], 0, 90, fill=(150, 160, 176, 255))    # shaded side
 k.ellipse([*Q(-40, -20), *Q(40, -12)], fill=(120, 130, 148, 255))       # rim opening
 k.line([*Q(-30, -15), *Q(0, -46)], fill=(150, 158, 172, 255), width=P(3))  # feed struts
 k.line([*Q(30, -15), *Q(0, -46)], fill=(150, 158, 172, 255), width=P(3))

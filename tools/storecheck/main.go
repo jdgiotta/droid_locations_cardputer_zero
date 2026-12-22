@@ -164,7 +164,12 @@ func (c *checker) deb(m manifest, path string) {
 	base := filepath.Base(path)
 	g := reDeb.FindStringSubmatch(base)
 	c.check(g != nil, "deb filename is package_version-revision_arm64.deb", base)
-	ctl, err := debControl(path)
+	ctlGz, err := debMember(path, "control.tar.gz")
+	if err != nil {
+		c.check(false, "deb is readable", err.Error())
+		return
+	}
+	ctl, err := parseControl(ctlGz)
 	if err != nil {
 		c.check(false, "deb is readable", err.Error())
 		return
@@ -174,6 +179,69 @@ func (c *checker) deb(m manifest, path string) {
 	c.check(ctl["Architecture"] == "arm64", "deb Architecture is arm64", ctl["Architecture"])
 	if g != nil {
 		c.check(g[1] == ctl["Package"] && g[2]+"-"+g[3] == ctl["Version"], "deb filename matches its control file", base)
+	}
+	c.launcherEntry(path)
+}
+
+// launcherEntry checks that the package's APPLaunch entry names an icon the
+// package installs. APPLaunch resolves Icon relative to /usr/share/APPLaunch/
+// and shows its default logo when the file is not there.
+func (c *checker) launcherEntry(path string) {
+	const launch = "usr/share/APPLaunch/"
+	dataGz, err := debMember(path, "data.tar.gz")
+	if err != nil {
+		c.check(false, "deb has data.tar.gz", err.Error())
+		return
+	}
+	files, err := tarFiles(dataGz)
+	if err != nil {
+		c.check(false, "deb data is readable", err.Error())
+		return
+	}
+	var entry string
+	for name := range files {
+		if strings.HasPrefix(name, launch+"applications/") && strings.HasSuffix(name, ".desktop") {
+			entry = name
+		}
+	}
+	c.check(entry != "", "deb has an APPLaunch .desktop entry", launch+"applications/*.desktop")
+	if entry == "" {
+		return
+	}
+	icon := ""
+	for _, ln := range strings.Split(string(files[entry]), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(ln), "Icon="); ok {
+			icon = strings.TrimSpace(v)
+		}
+	}
+	_, found := files[launch+icon]
+	c.check(icon != "" && found, "launcher Icon resolves to a file in the package", "Icon="+icon+" -> /"+launch+icon)
+}
+
+// tarFiles reads every regular file of a gzipped tar, keyed by path without "./".
+func tarFiles(gz []byte) (map[string][]byte, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		return nil, err
+	}
+	tr := tar.NewReader(zr)
+	out := map[string][]byte{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			return nil, err
+		}
+		out[strings.TrimPrefix(h.Name, "./")] = b
 	}
 }
 
@@ -207,9 +275,9 @@ func roundedCorners(img image.Image) bool {
 	return false
 }
 
-// debControl reads the fields of a .deb's control file (control.tar.gz only,
-// which is what tools/mkdeb writes).
-func debControl(path string) (map[string]string, error) {
+// debMember returns one member of a .deb's ar archive, e.g. control.tar.gz or
+// data.tar.gz (the gzip forms are what tools/mkdeb writes).
+func debMember(path, member string) ([]byte, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -225,8 +293,8 @@ func debControl(path string) (map[string]string, error) {
 			return nil, fmt.Errorf("%s: corrupt archive", path)
 		}
 		data := b[60 : 60+size]
-		if name == "control.tar.gz" {
-			return parseControl(data)
+		if name == member {
+			return data, nil
 		}
 		next := 60 + size + size%2
 		if next > len(b) {
@@ -234,7 +302,7 @@ func debControl(path string) (map[string]string, error) {
 		}
 		b = b[next:]
 	}
-	return nil, fmt.Errorf("%s: no control.tar.gz", path)
+	return nil, fmt.Errorf("%s: no %s", path, member)
 }
 
 func parseControl(gz []byte) (map[string]string, error) {
