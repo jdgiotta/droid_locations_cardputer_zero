@@ -1,4 +1,5 @@
 /local.mk
 /*.deb
 /droid-beacon
+/droid-beacon-helper
 /build/

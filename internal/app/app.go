@@ -35,12 +35,66 @@ const (
 	SlowFrame = 100 * time.Millisecond
 )
 
+// settleAfter is how long the decoration (stars, pulses) keeps moving after the
+// last key press. Then it stands still, so an idle app uses no CPU or battery.
+const settleAfter = 10 * time.Second
+
+// keepAliveEvery is how often a radio that needs it hears that the app is alive.
+const keepAliveEvery = time.Second
+
 // FrameInterval is how long the main loop should wait before the next redraw.
+// 0 means nothing on the screen changes until the next key press.
 func (a *App) FrameInterval() time.Duration {
-	if a.screen == ScreenJump || a.broadcasting || a.testing || a.exitHolding {
+	switch {
+	case a.screen == ScreenJump || a.exitHolding:
 		return FastFrame
+	case a.OnAir():
+		if a.settled {
+			return SlowFrame
+		}
+		return FastFrame
+	case a.scanning || a.status != "" || !a.settled:
+		return SlowFrame
 	}
-	return SlowFrame
+	return 0
+}
+
+// OnAir reports whether a beacon is being broadcast.
+func (a *App) OnAir() bool { return a.broadcasting || a.testing }
+
+func (a *App) wake() { a.activeAt, a.settled = a.now(), false }
+
+// Pause is called when the OS puts another app in front. The broadcast ends:
+// the app is about to be frozen and could not stop it any more.
+func (a *App) Pause() {
+	a.exitHolding = false
+	if a.OnAir() {
+		// Gh0st OS wants an answer within 100 ms, so do not wait if the radio
+		// can finish the job without us.
+		if r, ok := a.radio.(interface{ Abandon() }); ok {
+			r.Abandon()
+			a.broadcasting, a.testing, a.paused = false, false, true
+		} else if a.stopBroadcast() == nil {
+			a.paused = true
+		}
+	}
+	if a.scanning && a.stopScan() == nil {
+		a.rescan = true
+	}
+}
+
+// Resume is called when the app is back in front.
+func (a *App) Resume() {
+	a.wake()
+	if a.paused {
+		a.setStatus("Broadcast stopped while you were away")
+	}
+	if a.rescan || a.paused && a.screen == ScreenDetail {
+		if err := a.startScan(); err != nil {
+			a.setStatus("BLE: " + err.Error())
+		}
+	}
+	a.paused, a.rescan = false, false
 }
 
 // App is the whole UI state machine. It is single-threaded: key presses,
@@ -55,6 +109,16 @@ type App struct {
 	enteredAt time.Time
 	started   time.Time
 	Quit      bool
+
+	activeAt time.Time // last key press or screen change
+	settled  bool      // the decoration stands still (see settleAfter)
+
+	// RootBack, when set, is called for Back on the beacon list, where there is
+	// nothing to go back to.
+	RootBack func()
+
+	paused, rescan bool // what Pause stopped
+	aliveAt        time.Time
 
 	// ScannerEnabled turns on the BLE scanner (the s key and its screens). It is
 	// off by default until the scanner has been tested on real beacons; while
@@ -101,7 +165,7 @@ func NewApp(r radio.Radio, logDir string, now func() time.Time) *App {
 		log:     NewScanLog(),
 	}
 	a.started = now()
-	a.enteredAt = a.started
+	a.enteredAt, a.activeAt = a.started, a.started
 	return a
 }
 
@@ -112,6 +176,7 @@ func (a *App) setStatus(s string) {
 func (a *App) goTo(s Screen) {
 	a.screen = s
 	a.enteredAt = a.now()
+	a.wake()
 }
 
 // SkipSplash jumps straight to the beacon list, skipping the title screen
@@ -171,7 +236,7 @@ func (a *App) toggleBroadcast() {
 		a.setStatus("BLE: " + err.Error())
 		return
 	}
-	a.broadcasting = true
+	a.broadcasting, a.aliveAt = true, a.now()
 	a.counts[a.current]++
 }
 
@@ -307,6 +372,7 @@ func (a *App) clampSel() {
 
 // HandleKey applies one key press.
 func (a *App) HandleKey(k input.Key) {
+	a.wake()
 	// Hold-Esc-to-exit works the same on every screen.
 	switch k {
 	case input.KeyExitWarn:
@@ -340,6 +406,8 @@ func (a *App) HandleKey(k input.Key) {
 			a.openBeacon(a.cursor)
 		case k == input.KeyScan && a.ScannerEnabled:
 			a.openScan()
+		case k == input.KeyBack && a.RootBack != nil:
+			a.RootBack()
 		}
 
 	case ScreenBroadcast:
@@ -458,6 +526,8 @@ func (a *App) Tick() {
 	if a.screen == ScreenJump && now.Sub(a.enteredAt) > jumpDuration {
 		a.goTo(ScreenMenu)
 	}
+	a.settled = now.Sub(a.activeAt) >= settleAfter
+	a.keepAlive(now)
 	a.drainReports()
 	a.clampSel()
 	if a.csv != nil && now.Sub(a.lastFlush) > 2*time.Second {
@@ -466,5 +536,19 @@ func (a *App) Tick() {
 	}
 	if a.status != "" && now.Sub(a.statusAt) > statusLife {
 		a.status = ""
+	}
+}
+
+// keepAlive tells a radio that runs in another process that the app is still
+// there, and notices when that process ended the broadcast.
+func (a *App) keepAlive(now time.Time) {
+	r, ok := a.radio.(interface{ KeepAlive() error })
+	if !ok || !a.broadcasting || now.Sub(a.aliveAt) < keepAliveEvery {
+		return
+	}
+	a.aliveAt = now
+	if err := r.KeepAlive(); err != nil {
+		a.broadcasting = false
+		a.setStatus("BLE: " + err.Error())
 	}
 }

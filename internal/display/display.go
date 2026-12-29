@@ -19,6 +19,9 @@ import (
 // Display shows a finished Canvas.
 type Display interface {
 	Present(c *gfx.Canvas) error
+	// Hide tells the display that another app owns the screen now: nothing may
+	// be drawn, not even at Close, until the next Present, which draws it all.
+	Hide()
 	Close() error
 }
 
@@ -40,8 +43,8 @@ func ioctlPtr(fd uintptr, req uintptr, arg unsafe.Pointer) error {
 }
 
 // FB draws to a Linux fbdev device. On the Cardputer Zero the ST7789V
-// is exposed by the kernel DRM driver with fbdev emulation (/dev/fb_lcd or
-// /dev/fb0), RGB565, and the panel is natively 170x320 (portrait).
+// is exposed by the kernel DRM driver with fbdev emulation (/dev/fb_lcd),
+// RGB565, and the panel is natively 170x320 (portrait).
 type FB struct {
 	f      *os.File
 	mem    []byte
@@ -51,18 +54,21 @@ type FB struct {
 	rot    int // 0, 90, 180, 270: how the logical canvas is rotated onto the fb
 	rOff, gOff, bOff,
 	rLen, gLen, bLen int
-	prev  []byte // last frame written, to flush only changed rows
-	frame []byte // scratch buffer for the next frame, reused every Present
-	first bool
+	prev   []byte // last frame written, to flush only changed rows
+	frame  []byte // scratch buffer for the next frame, reused every Present
+	first  bool   // the next Present writes every row
+	hidden bool
 }
 
+// findFramebuffer returns the screen the launcher named, or the LCD's fixed
+// path. It never guesses a numbered device: the numbers change between boots.
 func findFramebuffer() string {
-	for _, p := range []string{"/dev/fb_lcd", "/dev/fb1", "/dev/fb0"} {
-		if _, err := os.Stat(p); err == nil {
+	for _, v := range []string{"LV_LINUX_FBDEV_DEVICE", "APPLAUNCH_LINUX_FBDEV_DEVICE"} {
+		if p := os.Getenv(v); p != "" {
 			return p
 		}
 	}
-	return "/dev/fb0"
+	return "/dev/fb_lcd"
 }
 
 func OpenFB(path string, rotate int) (*FB, error) {
@@ -206,14 +212,16 @@ func (d *FB) Present(c *gfx.Canvas) error {
 		copy(d.mem[y*d.stride:], row)
 		copy(d.prev[y*d.stride:], row)
 	}
-	d.first = false
+	d.first, d.hidden = false, false
 	return nil
 }
 
+func (d *FB) Hide() { d.first, d.hidden = true, true }
+
 func (d *FB) Close() error {
 	if d.mem != nil {
-		for i := range d.mem {
-			d.mem[i] = 0 // leave a black screen for the launcher
+		if !d.hidden {
+			clear(d.mem) // leave a black screen for the launcher
 		}
 		_ = unix.Munmap(d.mem) // only fails on a bad mapping; the fd close below still runs
 		d.mem = nil
@@ -245,6 +253,8 @@ func (p *PNG) Present(c *gfx.Canvas) error {
 	p.last = time.Now()
 	return SavePNG(filepath.Join(p.dir, "latest.png"), c, p.scale)
 }
+
+func (p *PNG) Hide() {}
 
 func (p *PNG) Close() error { return nil }
 

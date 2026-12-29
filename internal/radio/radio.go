@@ -33,6 +33,10 @@ type Radio interface {
 type HCI struct {
 	h    *hci.Conn
 	name string
+
+	// What this process switched on. On the shared channel other programs use
+	// the controller too, so only our own advertising and scanning is stopped.
+	adv, scan bool
 }
 
 func NewHCI(dev int, user bool) (*HCI, error) {
@@ -53,7 +57,7 @@ func (r *HCI) StartAdvertising(adv []byte) error {
 	if len(adv) == 0 || len(adv) > 31 {
 		return fmt.Errorf("advertising payload must be 1-31 bytes, got %d", len(adv))
 	}
-	_ = r.StopAdvertising() // the address and parameters can only change while disabled
+	_ = r.ForceStopAdvertising() // the address and parameters can only change while disabled
 
 	if err := r.setRandomAddr(); err != nil {
 		return err
@@ -74,6 +78,7 @@ func (r *HCI) StartAdvertising(adv []byte) error {
 	if _, err := r.h.Cmd(hci.OpLESetAdvData, data); err != nil {
 		return err
 	}
+	r.adv = true // even if this fails or times out, it may be on
 	_, err := r.h.Cmd(hci.OpLESetAdvEnable, []byte{1})
 	return err
 }
@@ -100,16 +105,28 @@ func (r *HCI) setRandomAddr() error {
 	return nil
 }
 
+// StopAdvertising stops what StartAdvertising started.
 func (r *HCI) StopAdvertising() error {
+	if !r.adv {
+		return nil
+	}
+	return r.ForceStopAdvertising()
+}
+
+// ForceStopAdvertising switches advertising off no matter who started it.
+func (r *HCI) ForceStopAdvertising() error {
 	_, err := r.h.Cmd(hci.OpLESetAdvEnable, []byte{0})
 	if hci.IsStatus(err, 0x0C) { // already disabled
-		return nil
+		err = nil
+	}
+	if err == nil {
+		r.adv = false
 	}
 	return err
 }
 
 func (r *HCI) StartScan(active bool, cb func(AdvReport)) error {
-	_ = r.StopScan()
+	_ = r.forceStopScan()
 	r.h.SetAdvHandler(cb)
 	p := make([]byte, 7)
 	if active {
@@ -128,15 +145,26 @@ func (r *HCI) StartScan(active bool, cb func(AdvReport)) error {
 	if _, err := r.h.Cmd(hci.OpLESetScanParams, p); err != nil {
 		return err
 	}
+	r.scan = true
 	_, err := r.h.Cmd(hci.OpLESetScanEnable, []byte{1, 0}) // filter_duplicates = off
 	return err
 }
 
 func (r *HCI) StopScan() error {
+	if !r.scan {
+		return nil
+	}
+	return r.forceStopScan()
+}
+
+func (r *HCI) forceStopScan() error {
 	_, err := r.h.Cmd(hci.OpLESetScanEnable, []byte{0, 0})
 	r.h.SetAdvHandler(nil)
 	if hci.IsStatus(err, 0x0C) {
-		return nil
+		err = nil
+	}
+	if err == nil {
+		r.scan = false
 	}
 	return err
 }

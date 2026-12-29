@@ -2,7 +2,7 @@
 //
 // Broadcasts the BLE location beacons used at Star Wars: Galaxy's Edge
 // (manufacturer ID 0x0183) and scans/records advertisements to discover new
-// ones. Pure Go standard library: raw HCI sockets for BLE, the Linux
+// ones. Pure Go: raw HCI sockets for BLE (through a helper service), the Linux
 // framebuffer for the ST7789V display and evdev for the keyboard.
 package main
 
@@ -18,11 +18,13 @@ import (
 	"droidbeacon/internal/app"
 	"droidbeacon/internal/display"
 	"droidbeacon/internal/gfx"
+	"droidbeacon/internal/ghost"
+	"droidbeacon/internal/helper"
 	"droidbeacon/internal/input"
 	"droidbeacon/internal/radio"
 )
 
-var version = "0.2.9"
+var version = "0.3.0"
 
 type config struct {
 	radio   string
@@ -33,7 +35,6 @@ type config struct {
 	rotate  int
 	input   string
 	kbd     string
-	grab    bool
 	keymap  string
 	logDir  string
 	pngDir  string
@@ -51,15 +52,14 @@ func parseFlags() config {
 	if err != nil {
 		base = os.TempDir()
 	}
-	flag.StringVar(&c.radio, "radio", "hci", "radio backend: hci | sim (fake radio for UI development)")
+	flag.StringVar(&c.radio, "radio", "auto", "radio backend: auto (helper if installed, else hci) | helper (the droid-beacon-helper service) | hci (direct; needs capabilities) | sim (fake radio for UI development)")
 	flag.IntVar(&c.hci, "hci", 0, "Bluetooth controller number (hciN)")
 	flag.StringVar(&c.channel, "hci-channel", "auto", "HCI channel: auto (user, else raw) | user (exclusive; takes the controller from bluetoothd while running) | raw (shared; command results can be confused with other senders')")
 	flag.StringVar(&c.display, "display", "fb", "display backend: fb | png")
-	flag.StringVar(&c.fb, "fb", "", "framebuffer device (default: auto /dev/fb_lcd, /dev/fb1, /dev/fb0)")
+	flag.StringVar(&c.fb, "fb", "", "framebuffer device (default: $LV_LINUX_FBDEV_DEVICE, then /dev/fb_lcd)")
 	flag.IntVar(&c.rotate, "rotate", -1, "rotate UI onto the framebuffer: 0|90|180|270 (default: auto)")
 	flag.StringVar(&c.input, "input", "auto", "key source: auto | evdev | stdin")
-	flag.StringVar(&c.kbd, "kbd", "", "keyboard evdev device (default: auto-detect TCA8418)")
-	flag.BoolVar(&c.grab, "grab", false, "EVIOCGRAB the keyboard so other programs do not see the keys")
+	flag.StringVar(&c.kbd, "kbd", "", "keyboard evdev device (default: $LV_LINUX_KEYBOARD_DEVICE, then the built-in keyboard)")
 	flag.StringVar(&c.keymap, "keymap", "", "key overrides, e.g. up=103,down=108,back=14 (see -probe-keys)")
 	flag.StringVar(&c.logDir, "logdir", filepath.Join(base, "DroidBeacon", "logs"), "directory for ble_scan_NNN.csv logs")
 	flag.StringVar(&c.pngDir, "png-dir", "/tmp/droid-beacon", "output directory for -display png")
@@ -109,7 +109,7 @@ func probeKeys(cfg config) error {
 			return err
 		}
 	}
-	r, err := input.OpenEvdev(path, false)
+	r, err := input.OpenEvdev(path)
 	if err != nil {
 		return err
 	}
@@ -124,35 +124,54 @@ func probeKeys(cfg config) error {
 	}
 }
 
+// openRadio picks the radio backend. With "auto" that is the helper service the
+// .deb installs, which works as an ordinary user and in the Gh0st OS sandbox.
+// The helper only sends beacons from the table on hci0, so the scanner and the
+// controller flags use the controller directly, which needs capabilities.
+func openRadio(cfg config) (radio.Radio, error) {
+	backend := cfg.radio
+	if backend == "auto" {
+		backend = "hci"
+		if _, err := os.Stat(helper.SocketPath); err == nil && !cfg.scanner && cfg.hci == 0 && cfg.channel == "auto" {
+			backend = "helper"
+		}
+	}
+	switch backend {
+	case "sim":
+		return &radio.Sim{Log: func(s string) { fmt.Fprintln(os.Stderr, s) }}, nil
+	case "helper":
+		return &helper.Client{Path: helper.SocketPath}, nil
+	case "hci":
+	default:
+		return nil, fmt.Errorf("unknown -radio %q", cfg.radio)
+	}
+
+	var r *radio.HCI
+	var err error
+	switch cfg.channel {
+	case "user", "raw":
+		r, err = radio.NewHCI(cfg.hci, cfg.channel == "user")
+	case "auto":
+		if r, err = radio.NewHCI(cfg.hci, true); err != nil {
+			fmt.Fprintln(os.Stderr, "droid-beacon: exclusive HCI channel unavailable, using the shared raw channel:", err)
+			r, err = radio.NewHCI(cfg.hci, false)
+		}
+	default:
+		return nil, fmt.Errorf("unknown -hci-channel %q", cfg.channel)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "droid-beacon: radio unavailable:", err)
+		return radio.Unavailable{Err: err}, nil
+	}
+	return r, nil
+}
+
 func run(cfg config) error {
 	// Radio. If the controller cannot be opened the UI still starts and shows
 	// the error when you try to broadcast or scan.
-	var rd radio.Radio
-	switch cfg.radio {
-	case "sim":
-		rd = &radio.Sim{Log: func(s string) { fmt.Fprintln(os.Stderr, s) }}
-	case "hci":
-		var r *radio.HCI
-		var err error
-		switch cfg.channel {
-		case "user", "raw":
-			r, err = radio.NewHCI(cfg.hci, cfg.channel == "user")
-		case "auto":
-			if r, err = radio.NewHCI(cfg.hci, true); err != nil {
-				fmt.Fprintln(os.Stderr, "droid-beacon: exclusive HCI channel unavailable, using the shared raw channel:", err)
-				r, err = radio.NewHCI(cfg.hci, false)
-			}
-		default:
-			return fmt.Errorf("unknown -hci-channel %q", cfg.channel)
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "droid-beacon: radio unavailable:", err)
-			rd = radio.Unavailable{Err: err}
-		} else {
-			rd = r
-		}
-	default:
-		return fmt.Errorf("unknown -radio %q", cfg.radio)
+	rd, err := openRadio(cfg)
+	if err != nil {
+		return err
 	}
 	defer closeOrWarn("radio", rd) // also switches advertising off
 
@@ -160,11 +179,7 @@ func run(cfg config) error {
 	var disp display.Display
 	switch cfg.display {
 	case "fb":
-		path := cfg.fb
-		if path == "" {
-			path = os.Getenv("APPLAUNCH_LINUX_FBDEV_DEVICE")
-		}
-		d, err := display.OpenFB(path, cfg.rotate)
+		d, err := display.OpenFB(cfg.fb, cfg.rotate)
 		if err != nil {
 			return err
 		}
@@ -188,30 +203,49 @@ func run(cfg config) error {
 	if err := input.ParseKeymap(cfg.keymap, km); err != nil {
 		return err
 	}
-	useEvdev := cfg.input == "evdev" || (cfg.input == "auto" && cfg.display == "fb")
-	if useEvdev {
-		path := cfg.kbd
-		if path == "" {
-			var err error
-			if path, err = input.FindKeyboard(); err != nil {
+	link := ghost.Open() // nil on stock firmware
+	var kbd *input.Evdev // nil with -input stdin, and while paused
+	openKbd := func() error { return nil }
+	if cfg.input == "evdev" || (cfg.input == "auto" && cfg.display == "fb") {
+		openKbd = func() error {
+			path := cfg.kbd
+			if path == "" {
+				var err error
+				if path, err = input.FindKeyboard(); err != nil {
+					return err
+				}
+			}
+			r, err := input.OpenEvdev(path)
+			if err != nil {
 				return err
 			}
+			kbd = r
+			// A fresh channel each time: a key from before a pause must not act
+			// after it.
+			keys = make(chan input.Key, 32)
+			go input.PumpEvdev(r, km, link != nil, keys)
+			return nil
 		}
-		r, err := input.OpenEvdev(path, cfg.grab)
-		if err != nil {
-			return err
-		}
-		defer closeOrWarn("keyboard", r)
-		go input.PumpEvdev(r, km, keys)
 	} else {
 		s := input.OpenStdin()
 		defer s.Close()
 		go input.PumpStdin(keys)
 	}
+	closeKbd := func() {
+		if kbd != nil {
+			closeOrWarn("keyboard", kbd)
+			kbd, keys = nil, nil
+		}
+	}
+	if err := openKbd(); err != nil {
+		return err
+	}
+	defer closeKbd()
 
 	a := app.NewApp(rd, cfg.logDir, time.Now)
 	a.ScannerEnabled = cfg.scanner
 	a.Version = version
+	a.RootBack = link.CloseHint
 	if cfg.noSplsh {
 		a.SkipSplash()
 	}
@@ -225,18 +259,31 @@ func run(cfg config) error {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 
 	canvas := gfx.NewCanvas(gfx.ScreenW, gfx.ScreenH)
+	// The timer runs only while something on the screen moves; its rate depends
+	// on what does (see App.FrameInterval). A key press redraws at once, so input
+	// feels immediate at the slow rate and wakes a still screen.
+	timer := time.NewTimer(0) // draws the first frame
+	defer timer.Stop()
 	frame := func() error {
 		a.Tick()
 		a.Render(canvas)
-		return disp.Present(canvas)
+		link.Awake(a.OnAir()) // a dark screen would pause the app and end the broadcast
+		if err := disp.Present(canvas); err != nil {
+			return err
+		}
+		timer.Stop()
+		if d := a.FrameInterval(); d > 0 {
+			timer.Reset(d)
+		}
+		return nil
 	}
-	// The frame rate adapts to what is on screen (see App.FrameInterval).
-	// A key press redraws at once, so input feels immediate at the slow rate.
-	timer := time.NewTimer(a.FrameInterval())
-	defer timer.Stop()
+	paused := false
 	for !a.Quit {
 		select {
 		case k := <-keys:
+			if paused {
+				continue // pressed just before the pause
+			}
 			a.HandleKey(k)
 			if a.Quit {
 				break
@@ -244,15 +291,32 @@ func run(cfg config) error {
 			if err := frame(); err != nil {
 				return err
 			}
-			if !timer.Stop() {
-				<-timer.C
-			}
-			timer.Reset(a.FrameInterval())
 		case <-timer.C:
 			if err := frame(); err != nil {
 				return err
 			}
-			timer.Reset(a.FrameInterval())
+		case ev := <-link.Events():
+			switch {
+			case ev == "pause" && !paused:
+				paused = true
+				timer.Stop()
+				a.Pause()
+				link.Awake(false)
+				closeKbd()
+				disp.Hide()
+			case ev == "resume" && paused:
+				paused = false
+				if err := openKbd(); err != nil {
+					return err
+				}
+				a.Resume()
+				if err := frame(); err != nil {
+					return err
+				}
+			}
+			if ev == "pause" {
+				link.Paused()
+			}
 		case <-sig:
 			a.Quit = true
 		}
