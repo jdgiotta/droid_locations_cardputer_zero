@@ -47,6 +47,9 @@ var (
 	OpLESetScanEnable = opcode(0x08, 0x000C)
 )
 
+// ErrOff means Bluetooth is switched off (rfkill), which is how Gh0st OS ships.
+var ErrOff = errors.New("Bluetooth is off. Turn it on in Settings")
+
 // Error is a non-zero status returned by the controller.
 type Error struct {
 	Op     uint16
@@ -116,8 +119,12 @@ func Open(dev int, user bool) (*Conn, error) {
 		return nil, fmt.Errorf("open HCI socket: %w (needs CAP_NET_RAW, see docs/SETUP.md)", err)
 	}
 	if !user {
-		// Bring the controller up if it is down; EALREADY/EBUSY are fine.
-		_ = unix.IoctlSetInt(fd, hciDevUpIoctl, dev)
+		// Bring the controller up if it is down; EALREADY/EBUSY are fine, and
+		// other failures show up at bind or at the first command.
+		if err := unix.IoctlSetInt(fd, hciDevUpIoctl, dev); errors.Is(err, unix.ERFKILL) {
+			_ = unix.Close(fd) // cleanup on a path that already failed
+			return nil, ErrOff
+		}
 	}
 	sa := &unix.SockaddrHCI{Dev: uint16(dev), Channel: unix.HCI_CHANNEL_RAW}
 	if user {
@@ -135,6 +142,10 @@ func Open(dev int, user bool) (*Conn, error) {
 		}
 	} else {
 		err = unix.Bind(fd, sa)
+	}
+	if errors.Is(err, unix.ERFKILL) {
+		_ = unix.Close(fd) // cleanup on a path that already failed
+		return nil, ErrOff
 	}
 	if err != nil {
 		_ = unix.Close(fd) // cleanup on a path that already failed; the original error is returned
@@ -183,6 +194,8 @@ func (h *Conn) initUser() error {
 	return err
 }
 
+// Close releases the controller. On the shared channel it stays powered even if
+// Open had to power it up: by now another program may be using it.
 func (h *Conn) Close() error { return h.f.Close() }
 
 // SetAdvHandler installs the callback for received advertising reports. It is

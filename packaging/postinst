@@ -1,2 +1,9 @@
 #!/bin/sh
-setcap cap_net_raw,cap_net_admin+eip /usr/bin/droid-beacon || true
+set -e
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload || true
+	# On an upgrade, let go of the old helper; the socket starts the new one.
+	systemctl stop droid-beacon-helper.service || true
+	systemctl enable --now droid-beacon-helper.socket || true
+fi
+exit 0

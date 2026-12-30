@@ -17,7 +17,7 @@ older build failed at start-up with "set HCI filter: invalid argument".
 make install        # uses DEV_HOST/DEV_USER from local.mk; see README
 ```
 For a manual run without the launcher: `make arm64`, scp `droid-beacon`, then
-`sudo setcap cap_net_raw,cap_net_admin+eip ./droid-beacon`. Prefer the launcher:
+`sudo setcap cap_net_raw,cap_net_admin+eip ./droid-beacon` (not needed if the `.deb` is installed: the app then uses its helper). Prefer the launcher:
 a hand-started copy competes with it for the screen and keys.
 Or build on the device: `sudo apt install golang` (Go 1.26+ needed; if apt's is
 older, install from go.dev) then `go build -o droid-beacon ./cmd/droid-beacon`
@@ -26,7 +26,7 @@ older, install from go.dev) then `go build -o droid-beacon ./cmd/droid-beacon`
 
 | Interface | Check | If it fails |
 |---|---|---|
-| Display | `ls -l /dev/fb*` ; `fbset -fb /dev/fb0 -i` (if installed) | Pass `-fb /dev/fbN`. The app prefers `/dev/fb_lcd`, `/dev/fb1`, then `/dev/fb0`. |
+| Display | `ls -l /dev/fb*` | Pass `-fb /dev/fbN`. The app uses `$LV_LINUX_FBDEV_DEVICE`, then `/dev/fb_lcd`. |
 | Keyboard | `ls /dev/input/by-path/` ; `cat /sys/class/input/event*/device/name` | Pass `-kbd /dev/input/eventN`. |
 | Bluetooth | `hciconfig -a` or `bluetoothctl list` shows `hci0` | Pass `-hci N`; check `rfkill list` and that Bluetooth is not blocked. |
 
@@ -44,7 +44,9 @@ The app needs: read the framebuffer (group `video`), read the keyboard (group
 sudo usermod -aG video,input $USER        # log out and in again
 sudo setcap cap_net_raw,cap_net_admin+eip ./droid-beacon
 ```
-Re-run `setcap` after every rebuild or copy. The `.deb` does this for you. Do not
+Re-run `setcap` after every rebuild or copy. The `.deb` does not need it: its
+helper service has the capabilities. Never `setcap` the installed
+`/usr/bin/droid-beacon` on Gh0st OS: the sandbox may then refuse to start it. Do not
 run the app as root: the store does not accept apps that need it.
 
 ## 4. Display orientation
@@ -55,11 +57,20 @@ The panel is natively 170x320 (portrait). The app detects that and rotates the
 frame writes every row and later frames write only changed rows; report it if
 you see otherwise.
 
-If a launcher or shell holds the framebuffer or grabs the keyboard
-(`EVIOCGRAB`), stop it or run this app from the launcher that gives apps the
-screen. Do not use `-grab` unless you want to hide keys from everything else.
+If a launcher or shell holds the framebuffer or the keyboard, stop it or run this
+app from the launcher that gives apps the screen.
 
-## 5. Bluetooth: exclusive vs shared channel
+## 5. Bluetooth: helper, exclusive and shared channel
+
+The installed app broadcasts through `droid-beacon-helper`, on the shared
+channel, so other Bluetooth devices can stay connected. If it fails, check
+`systemctl status droid-beacon-helper.socket` and
+`journalctl -u droid-beacon-helper`. "Bluetooth is off" means rfkill: turn it on in
+Settings.
+
+The rest of this section is about direct access: `-radio hci`, or automatically
+when the helper is not installed, or with `-enable-scanner`, `-hci` or
+`-hci-channel`. It needs the capabilities from section 3.
 
 By default (`-hci-channel auto`) the app takes the controller for itself: it
 powers hci0 down and binds the HCI user channel. While the app runs, the kernel
@@ -94,8 +105,8 @@ Notes:
 
 The scanner is off by default. To try it, run `./droid-beacon -enable-scanner`,
 or for the launcher entry set `EXEC_ARGS = -enable-scanner` in `local.mk` and run
-`make install`. Then press `s` at the beacon list. It needs the same Bluetooth
-permissions as broadcasting, and the controller must not be busy advertising.
+`make install`. Then press `s` at the beacon list. The helper cannot scan, so the binary needs the
+capabilities from section 3 (stock firmware only), and the controller must not be busy advertising.
 
 ## 6. Sanity run without hardware
 

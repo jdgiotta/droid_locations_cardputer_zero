@@ -10,7 +10,7 @@ restoring the terminal). Both are pure Go from the Go project, so the result is
 still one static, cgo-free binary that cross-compiles with
 `GOOS=linux GOARCH=arm64`. The official CardputerZero SDK (M5Stack_Linux_Libs,
 LVGL) is C/C++ and would need cgo, so it is not used. A few kernel constants
-that x/sys/unix does not define (HCIDEVUP/DOWN, HCI_FILTER, EVIOCGRAB,
+that x/sys/unix does not define (HCIDEVUP/DOWN, HCI_FILTER,
 FBIOGET_*SCREENINFO) are declared next to the code that uses them.
 
 | Concern | ESP32 / Flipper build | This build |
@@ -27,9 +27,10 @@ The usual route is BlueZ's D-Bus `LEAdvertisingManager1`, but there is no
 D-Bus client in the Go standard library, and BlueZ's API constrains advertising
 payloads (it builds the Flags and may rewrite data). Speaking HCI directly lets
 the app send the exact 13-byte payload from the table, as the other ports do.
-The cost is that it needs capabilities, and in the default exclusive mode it
-takes the controller away from `bluetoothd`, so nothing else on the device can
-use Bluetooth while the app runs (see SETUP.md section 5). A D-Bus backend could be added behind the same `Radio`
+The cost is that it needs capabilities. The installed app has none: it asks
+`droid-beacon-helper` (internal/helper), a socket-activated service that holds
+them and uses the shared channel. A broadcast ends when its client disconnects or
+stays silent for 4 s, so a killed or frozen app leaves nothing on the air. A D-Bus backend could be added behind the same `Radio`
 interface if raw HCI proves troublesome on the device.
 
 ## Radio sequence (internal/hci, internal/radio)
@@ -44,7 +45,7 @@ it; passive scans send nothing), `LE Set Scan Parameters` (30 ms / 30 ms),
 `LE Set Scan Enable` with duplicate filtering off; reports arrive as LE Meta events and are parsed by
 `parseAdvReports` (covered by tests, including truncated input).
 
-Channel: by default `hci.Open` powers the controller down and binds the HCI
+Channel: the helper uses the shared raw channel. With `-radio hci`, by default `hci.Open` powers the controller down and binds the HCI
 user channel, so the app is the only sender and every Command Complete it reads
 is its own (it then resets the controller and sets the event masks itself). If
 that fails it falls back to the shared raw channel, which installs an
@@ -74,8 +75,9 @@ buffer is reused between frames.
 
 The frame rate adapts (`App.FrameInterval`): about 30 fps while something moves
 fast (the lightspeed jump, broadcast waves, the hold-to-exit bar) and 10 fps
-otherwise, which cut idle CPU on the menu from about 22% to 3%. A key press
-redraws at once, so input does not wait for the slow rate.
+otherwise, which cut idle CPU on the menu from about 22% to 3%. A key press redraws at once, so input does not wait for the slow rate. After 10 s
+without a key the decoration stands still and the timer stops, unless the app is
+broadcasting (then 10 fps) or scanning.
 
 ## Extending
 

@@ -4,9 +4,9 @@ package input
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -115,31 +115,30 @@ func isRepeatable(k Key) bool { return k == KeyUp || k == KeyDown || k == KeyLef
 
 // -------------------------------------------------------------------- evdev
 
-const evKey = 0x01
+const (
+	evSyn      = 0x00
+	evKey      = 0x01
+	synDropped = 3
+)
 
-// FindKeyboard locates the Cardputer Zero keyboard (TCA8418 behind the
-// kernel's matrix-keypad driver).
+// FindKeyboard returns the keyboard the launcher named, or one of its fixed
+// paths. It never searches by name or number: in the Gh0st OS sandbox those find
+// the real keyboard, which the app cannot open.
 func FindKeyboard() (string, error) {
 	for _, p := range []string{
+		os.Getenv("LV_LINUX_KEYBOARD_DEVICE"),
+		os.Getenv("APPLAUNCH_LINUX_KEYBOARD_DEVICE"),
 		"/dev/input/cardputer-zero-internal",
 		"/dev/input/by-path/platform-3f804000.i2c-event",
 	} {
+		if p == "" {
+			continue
+		}
 		if _, err := os.Stat(p); err == nil {
 			return p, nil
 		}
 	}
-	names, _ := filepath.Glob("/sys/class/input/event*/device/name") // Glob only fails on a malformed pattern
-	for _, n := range names {
-		b, err := os.ReadFile(n)
-		if err != nil {
-			continue
-		}
-		s := strings.ToLower(string(b))
-		if strings.Contains(s, "tca8418") || strings.Contains(s, "cardputer") {
-			return "/dev/input/" + filepath.Base(filepath.Dir(filepath.Dir(n))), nil
-		}
-	}
-	return "", fmt.Errorf("keyboard event device not found; pass -kbd /dev/input/eventN (see docs/SETUP.md)")
+	return "", fmt.Errorf("keyboard event device not found; pass its path with -kbd (see docs/SETUP.md)")
 }
 
 // Evdev reads raw key events from an evdev device.
@@ -147,26 +146,21 @@ type Evdev struct {
 	f *os.File
 }
 
-const evIocGrab = 0x40044590 // EVIOCGRAB; not defined in golang.org/x/sys/unix
-
-func OpenEvdev(path string, grab bool) (*Evdev, error) {
+func OpenEvdev(path string) (*Evdev, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w (is the user in the 'input' group?)", path, err)
-	}
-	if grab {
-		if err := unix.IoctlSetInt(int(f.Fd()), evIocGrab, 1); err != nil {
-			_ = f.Close() // cleanup on a path that already failed; the original error is returned
-			return nil, fmt.Errorf("EVIOCGRAB %s: %w", path, err)
-		}
 	}
 	return &Evdev{f: f}, nil
 }
 
 func (r *Evdev) Close() error { return r.f.Close() }
 
+// errDropped means the kernel dropped events, so key releases may be missing.
+var errDropped = errors.New("key events dropped")
+
 // Next blocks until a key event arrives and returns its code and value
-// (0 release, 1 press, 2 autorepeat).
+// (0 release, 1 press, 2 autorepeat), or errDropped, after which it can go on.
 func (r *Evdev) Next() (code uint16, value int32, err error) {
 	tv := int(unsafe.Sizeof(unix.Timeval{})) // struct input_event starts with a timeval
 	buf := make([]byte, tv+8)
@@ -174,10 +168,14 @@ func (r *Evdev) Next() (code uint16, value int32, err error) {
 		if _, err = readFull(r.f, buf); err != nil {
 			return 0, 0, err
 		}
-		if binary.LittleEndian.Uint16(buf[tv:]) != evKey {
+		typ, code := binary.LittleEndian.Uint16(buf[tv:]), binary.LittleEndian.Uint16(buf[tv+2:])
+		if typ == evSyn && code == synDropped {
+			return 0, 0, errDropped
+		}
+		if typ != evKey {
 			continue
 		}
-		return binary.LittleEndian.Uint16(buf[tv+2:]), int32(binary.LittleEndian.Uint32(buf[tv+4:])), nil
+		return code, int32(binary.LittleEndian.Uint32(buf[tv+4:])), nil
 	}
 }
 
@@ -206,12 +204,16 @@ const (
 //   - KeyExitWarn at warn while still held, then KeyExitCancel if released
 //     before quit, or KeyQuit at quit (nothing more on release).
 //
+// With osHold set (Gh0st OS) the shell acts on a held Esc itself, so a hold does
+// nothing here: only the KeyBack of a short press is sent.
+//
 // It uses timers rather than autorepeat events because not every keyboard
 // driver sends them. gen discards a timer from an earlier press that fires
 // after its press was already released.
 type holdToQuit struct {
 	warn, quit time.Duration
 	send       func(Key)
+	osHold     bool
 
 	mu    sync.Mutex
 	timer *time.Timer
@@ -236,6 +238,9 @@ func (h *holdToQuit) press() {
 			return
 		}
 		h.stage = 1
+		if h.osHold {
+			return
+		}
 		h.send(KeyExitWarn)
 		h.timer = time.AfterFunc(h.quit-h.warn, func() {
 			h.mu.Lock()
@@ -249,7 +254,12 @@ func (h *holdToQuit) press() {
 	})
 }
 
-func (h *holdToQuit) release() {
+func (h *holdToQuit) release() { h.end(true) }
+
+// cancel forgets a held key whose release will never be seen.
+func (h *holdToQuit) cancel() { h.end(false) }
+
+func (h *holdToQuit) end(released bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.down {
@@ -258,26 +268,32 @@ func (h *holdToQuit) release() {
 	h.down = false
 	h.gen++
 	h.timer.Stop()
-	switch h.stage {
-	case 0:
+	switch {
+	case h.stage == 0 && released:
 		h.send(KeyBack)
-	case 1:
+	case h.stage == 1 && !h.osHold:
 		h.send(KeyExitCancel)
 	}
 }
 
 // PumpEvdev turns key events into app keys on out until the device closes.
-// Keys mapped to Back are short-press Back, hold-to-quit (see holdToQuit).
-func PumpEvdev(r *Evdev, km map[uint16]Key, out chan<- Key) {
+// Keys mapped to Back are short-press Back, hold-to-quit; with osHold the OS
+// handles the hold (see holdToQuit).
+func PumpEvdev(r *Evdev, km map[uint16]Key, osHold bool, out chan<- Key) {
 	send := func(k Key) {
 		select {
 		case out <- k:
 		default:
 		}
 	}
-	back := &holdToQuit{warn: ExitWarnAfter, quit: ExitAfter, send: send}
+	back := &holdToQuit{warn: ExitWarnAfter, quit: ExitAfter, send: send, osHold: osHold}
+	defer back.cancel()
 	for {
 		code, val, err := r.Next()
+		if errors.Is(err, errDropped) {
+			back.cancel()
+			continue
+		}
 		if err != nil {
 			return
 		}

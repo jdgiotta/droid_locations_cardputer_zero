@@ -27,15 +27,14 @@ The package name and share code cannot be changed after the first publish.
   IP connection. The guidelines do not say whether Bluetooth counts.
 - **additional_hardware: false.** The Bluetooth radio is built in. The app does
   need a droid to be useful, but nothing has to be attached to the device.
-- **background_service: false.** Broadcasting stops when the app exits.
-- **No root.** The app runs as the desktop user. The package's post-install step
-  grants the binary `cap_net_raw` and `cap_net_admin`, because sending the exact
-  beacon payload needs a raw Bluetooth socket. That is not root, but it is
-  elevated access, so say in the submission.
-- **Takes over Bluetooth while running.** By default the app takes exclusive
-  control of the Bluetooth controller (HCI user channel), so other Bluetooth use
-  on the device stops until the app exits; `bluetoothd` gets it back afterwards.
-  Mention this in the submission too.
+- **background_service: false.** Broadcasting stops when the app exits. The
+  Bluetooth helper starts from its socket on demand and exits when idle.
+- **No root.** The app runs as the desktop user with no extra privileges. Sending
+  the exact beacon payload needs a raw Bluetooth socket, so a helper service
+  holds `cap_net_raw` and `cap_net_admin`. It runs as a dynamic user, not root,
+  and only sends beacons from the table. Say so in the submission.
+- **Shares Bluetooth.** The helper uses the shared channel, so other Bluetooth
+  connections are not taken down.
 - **Fonts.** The app draws its own bitmap font: 14 px tall for lists and status,
   7 px for footers, hex and captions. The small size is below the recommended
   12 px. The guidelines word this as a recommendation, not a requirement.

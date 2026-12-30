@@ -215,7 +215,7 @@ func (a *App) drawSplash(c *gfx.Canvas) {
 		c.FillRect(x-4, y-2, gfx.TextW(line.s, 1)+8, 12, colBg)
 		c.Text(x, y, line.s, 1, line.col)
 	}
-	if now.Sub(a.enteredAt)/(500*time.Millisecond)%2 == 0 { // blink
+	if a.settled || now.Sub(a.enteredAt)/(500*time.Millisecond)%2 == 0 { // blink
 		s := "PRESS ANY KEY"
 		c.Text((gfx.ScreenW-gfx.TextW(s, 1))/2, 148, s, 1, colCyan)
 	}

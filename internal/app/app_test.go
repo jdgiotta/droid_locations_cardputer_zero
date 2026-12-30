@@ -569,3 +569,100 @@ func TestScanLogWriteErrorShown(t *testing.T) {
 		t.Errorf("scanning should go on: scanning=%v items=%d", a.scanning, len(a.log.items))
 	}
 }
+
+func TestIdleScreenStopsRedrawing(t *testing.T) {
+	a, _, clock := newTestApp(t)
+	for _, s := range []Screen{ScreenSplash, ScreenMenu, ScreenBroadcast} {
+		a.goTo(s)
+		a.Tick()
+		if a.FrameInterval() == 0 {
+			t.Fatalf("screen %v is still right after it opened", s)
+		}
+		*clock = clock.Add(settleAfter)
+		a.Tick()
+		if d := a.FrameInterval(); d != 0 {
+			t.Fatalf("screen %v still redraws every %v when idle", s, d)
+		}
+		a.HandleKey(input.KeyExitCancel) // any key wakes it
+		if a.FrameInterval() == 0 {
+			t.Fatal("a key press did not wake the screen")
+		}
+	}
+	a.toggleBroadcast()
+	*clock = clock.Add(time.Hour)
+	a.Tick()
+	if a.FrameInterval() != SlowFrame {
+		t.Fatal("a broadcast must keep ticking, slowly")
+	}
+}
+
+func TestPauseStopsBroadcast(t *testing.T) {
+	a, fr, _ := newTestApp(t)
+	a.openBeacon(2)
+	a.toggleBroadcast()
+	a.Pause()
+	if fr.advOn || a.OnAir() {
+		t.Fatal("still on the air behind another app")
+	}
+	a.Resume()
+	if fr.advOn || a.status == "" {
+		t.Fatal("resume must not restart the broadcast, and must say it stopped")
+	}
+
+	a.goTo(ScreenMenu)
+	a.openScan()
+	a.Pause()
+	if fr.scanOn {
+		t.Fatal("still scanning behind another app")
+	}
+	a.Resume()
+	if !fr.scanOn {
+		t.Fatal("the scan did not go on after resume")
+	}
+}
+
+// leaseRadio is a radio that needs KeepAlive, like the helper.
+type leaseRadio struct {
+	fakeRadio
+	pings int
+	fail  error
+}
+
+func (l *leaseRadio) KeepAlive() error { l.pings++; return l.fail }
+
+func TestKeepAlive(t *testing.T) {
+	r := &leaseRadio{}
+	clock := time.Unix(1_700_000_000, 0)
+	a := NewApp(r, t.TempDir(), func() time.Time { return clock })
+	a.openBeacon(0)
+	tick := func() {
+		clock = clock.Add(SlowFrame)
+		a.Tick()
+	}
+	tick()
+	a.toggleBroadcast()
+	for range 30 { // 3 s
+		tick()
+	}
+	if r.pings != 3 {
+		t.Fatalf("%d pings in 3 s", r.pings)
+	}
+	r.fail = errors.New("gone")
+	for range 11 {
+		tick()
+	}
+	if a.OnAir() || a.status == "" {
+		t.Fatal("a broadcast the helper ended still shows as on the air")
+	}
+}
+
+func TestBackOnMenuCallsRootBack(t *testing.T) {
+	a, _, _ := newTestApp(t)
+	skipIntro(a)
+	n := 0
+	a.RootBack = func() { n++ }
+	a.HandleKey(input.KeyBack)
+	if n != 1 || a.screen != ScreenMenu || a.Quit {
+		t.Fatal("Back on the menu should only call RootBack")
+	}
+}

@@ -125,3 +125,35 @@ func TestHoldToQuit(t *testing.T) {
 		t.Fatalf("release after quit: %v", k)
 	}
 }
+
+func TestHoldBelongsToTheOS(t *testing.T) {
+	var mu sync.Mutex
+	var got []Key
+	h := &holdToQuit{warn: 20 * time.Millisecond, quit: 40 * time.Millisecond, osHold: true, send: func(k Key) {
+		mu.Lock()
+		got = append(got, k)
+		mu.Unlock()
+	}}
+	h.press()
+	time.Sleep(80 * time.Millisecond)
+	h.release()
+	h.press()
+	h.cancel() // events dropped or keyboard closed: no Back
+	mu.Lock()
+	if len(got) != 0 {
+		t.Fatalf("a held or lost Esc sent %v", got)
+	}
+	mu.Unlock()
+	h.press()
+	h.release()
+	if len(got) != 1 || got[0] != KeyBack {
+		t.Fatalf("short press: %v", got)
+	}
+}
+
+func TestFindKeyboardUsesLauncherEnv(t *testing.T) {
+	t.Setenv("LV_LINUX_KEYBOARD_DEVICE", "/dev/null")
+	if p, err := FindKeyboard(); err != nil || p != "/dev/null" {
+		t.Fatal(p, err)
+	}
+}

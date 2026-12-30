@@ -2,8 +2,8 @@
 // the build machine needs neither dpkg nor fakeroot. It writes the standard
 // ar archive: debian-binary, control.tar.gz, data.tar.gz.
 //
-// The launcher entry, icon and maintainer scripts live in this file; edit the
-// constants below to change them.
+// The launcher entry and control file live here; the systemd units and maintainer
+// scripts are in packaging/.
 package main
 
 import (
@@ -17,6 +17,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"droidbeacon/packaging"
 )
 
 // defaultIcon is the launcher icon (100x100). The 256 and 80 px versions and the
@@ -29,28 +31,18 @@ const (
 	pkgName    = "droid-beacon"
 	appName    = "Droid Beacon"
 	binPath    = "usr/bin/" + pkgName
+	helperPath = "usr/lib/" + pkgName + "/" + pkgName + "-helper"
+	unitDir    = "usr/lib/systemd/system/"
+	docDir     = "usr/share/doc/" + pkgName + "/"
 	launchDir  = "usr/share/APPLaunch/"
 	desktopDir = launchDir + "applications/"
 	iconDir    = launchDir + "share/images/"
 )
 
-const postinst = `#!/bin/sh
-# The launcher runs the app as the desktop user, which needs these
-# capabilities to open a raw Bluetooth (HCI) socket.
-if command -v setcap >/dev/null 2>&1; then
-	setcap cap_net_raw,cap_net_admin+eip /usr/bin/droid-beacon || {
-		echo "droid-beacon: setcap failed; Bluetooth access needs:" >&2
-		echo "  sudo setcap cap_net_raw,cap_net_admin+eip /usr/bin/droid-beacon" >&2
-	}
-else
-	echo "droid-beacon: setcap not found (install libcap2-bin), then run:" >&2
-	echo "  sudo setcap cap_net_raw,cap_net_admin+eip /usr/bin/droid-beacon" >&2
-fi
-exit 0
-`
-
 func main() {
 	bin := flag.String("bin", pkgName, "path to the arm64 binary")
+	helper := flag.String("helper", pkgName+"-helper", "path to the arm64 helper binary")
+	license := flag.String("license", "LICENSE", "license file, installed as the copyright file")
 	version := flag.String("version", "", "package version")
 	out := flag.String("out", "", "output .deb path")
 	execArgs := flag.String("exec-args", "", "extra arguments for the Exec= line, e.g. \"-rotate 90\"")
@@ -62,15 +54,23 @@ func main() {
 		fmt.Fprintln(os.Stderr, "mkdeb: -version and -out are required")
 		os.Exit(2)
 	}
-	if err := build(*bin, *version, *out, *execArgs, *icon, *arch, *maint); err != nil {
+	if err := build(*bin, *helper, *license, *version, *out, *execArgs, *icon, *arch, *maint); err != nil {
 		fmt.Fprintln(os.Stderr, "mkdeb:", err)
 		os.Exit(1)
 	}
 	fmt.Println("wrote", *out)
 }
 
-func build(binFile, version, out, execArgs, iconFile, arch, maint string) error {
+func build(binFile, helperFile, licenseFile, version, out, execArgs, iconFile, arch, maint string) error {
 	binData, err := os.ReadFile(binFile)
+	if err != nil {
+		return err
+	}
+	helperData, err := os.ReadFile(helperFile)
+	if err != nil {
+		return err
+	}
+	licenseData, err := os.ReadFile(licenseFile)
 	if err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func build(binFile, version, out, execArgs, iconFile, arch, maint string) error 
 	// APPLaunch resolves Icon relative to /usr/share/APPLaunch/; a bare name
 	// is not found and the launcher shows its default logo instead.
 	icon := strings.TrimPrefix(iconDir, launchDir) + pkgName + ".png"
-	desktop := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\nTerminal=false\n", appName, exec, icon)
+	desktop := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nComment=Broadcast location beacons to your droid\nExec=%s\nIcon=%s\nTerminal=false\n", appName, exec, icon)
 
 	type file struct {
 		name string
@@ -101,6 +101,15 @@ func build(binFile, version, out, execArgs, iconFile, arch, maint string) error 
 		{binPath, 0o755, binData},
 		{desktopDir + pkgName + ".desktop", 0o644, []byte(desktop)},
 		{iconDir + pkgName + ".png", 0o644, iconData},
+		{helperPath, 0o755, helperData},
+		{docDir + "copyright", 0o644, licenseData},
+	}
+	for _, unit := range []string{pkgName + "-helper.socket", pkgName + "-helper.service"} {
+		b, err := packaging.Files.ReadFile(unit)
+		if err != nil {
+			return err
+		}
+		files = append(files, file{unitDir + unit, 0o644, b})
 	}
 
 	size := 0
@@ -112,12 +121,11 @@ Version: %s
 Architecture: %s
 Maintainer: %s
 Installed-Size: %d
-Section: misc
+Section: APPLaunch
 Priority: optional
-Recommends: libcap2-bin
 Description: Galaxy's Edge BLE beacon broadcaster and scanner
  Broadcasts Star Wars: Galaxy's Edge location beacons and scans for new
- ones. Runs from the Cardputer Zero launcher.
+ ones. Runs from the Cardputer Zero launcher, on stock firmware and Gh0st OS.
 `, pkgName, version, arch, maint, (size+1023)/1024)
 
 	// data.tar.gz
@@ -166,11 +174,20 @@ Description: Galaxy's Edge BLE beacon broadcaster and scanner
 		gz, _ := gzip.NewWriterLevel(&ctl, gzip.BestCompression) // only fails for an invalid level
 		tw := tar.NewWriter(gz)
 		mt := time.Unix(0, 0)
-		for _, f := range []struct {
+		type member struct {
 			n    string
 			m    int64
 			data string
-		}{{"./control", 0o644, control}, {"./postinst", 0o755, postinst}} {
+		}
+		members := []member{{"./control", 0o644, control}}
+		for _, n := range []string{"postinst", "prerm", "postrm"} {
+			b, err := packaging.Files.ReadFile(n)
+			if err != nil {
+				return err
+			}
+			members = append(members, member{"./" + n, 0o755, string(b)})
+		}
+		for _, f := range members {
 			if err := tw.WriteHeader(&tar.Header{Name: f.n, Typeflag: tar.TypeReg, Mode: f.m, Size: int64(len(f.data)), ModTime: mt, Uname: "root", Gname: "root"}); err != nil {
 				return err
 			}
